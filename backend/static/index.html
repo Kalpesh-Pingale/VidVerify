@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Video Analysis &amp; Validation</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --panel-2: #1c232d; --border: #2a323d;
+    --text: #e6edf3; --muted: #9aa7b4; --accent: #4f9dff; --accent-2: #7c5cff;
+    --good: #2ecc71; --warn: #f1c40f; --bad: #ff5c5c; --chip: #222b36;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  a { color: var(--accent); }
+  header {
+    padding: 22px 20px; border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, #121823, #0e1116);
+  }
+  header h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0; color: var(--muted); font-size: 13.5px; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 20px 16px 80px; }
+
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 20px; }
+  .card > .head { padding: 14px 18px; border-bottom: 1px solid var(--border); font-weight: 600; display:flex; align-items:center; gap:10px; }
+  .card > .body { padding: 18px; }
+
+  /* Upload */
+  .drop {
+    border: 2px dashed var(--border); border-radius: var(--radius);
+    padding: 28px; text-align: center; cursor: pointer; transition: .15s;
+    background: var(--panel-2);
+  }
+  .drop.hover { border-color: var(--accent); background: #1a2330; }
+  .drop strong { color: var(--text); }
+  .drop small { color: var(--muted); display:block; margin-top:6px; }
+  textarea, input[type=text], select {
+    width: 100%; background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font: inherit; resize: vertical;
+  }
+  select { cursor: pointer; }
+  select:focus, input[type=text]:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  label.fld { display:block; margin: 14px 0 6px; color: var(--muted); font-size: 13px; }
+  button {
+    background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+    padding: 10px 18px; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  button.secondary { background: var(--chip); color: var(--text); border: 1px solid var(--border); }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .row { display:flex; gap:10px; flex-wrap: wrap; align-items:center; }
+  .filelist { margin: 14px 0 0; display:flex; flex-direction: column; gap:6px; }
+  .filelist .f { display:flex; justify-content:space-between; gap:10px; background: var(--panel-2); border:1px solid var(--border); border-radius:8px; padding:8px 12px; font-size:13.5px; }
+  .filelist .f button { background: transparent; color: var(--muted); padding: 0 6px; }
+
+  /* status */
+  .status { margin-top: 14px; color: var(--muted); font-size: 14px; display:flex; align-items:center; gap:10px; }
+  .spinner { width:16px; height:16px; border:2px solid var(--border); border-top-color: var(--accent); border-radius:50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* result */
+  .vid-head { display:flex; gap:18px; flex-wrap: wrap; }
+  .vid-head video { width: 360px; max-width: 100%; border-radius: 10px; background:#000; }
+  .vid-head .ov { flex: 1; min-width: 240px; }
+  .chip { display:inline-block; background: var(--chip); border:1px solid var(--border); border-radius: 999px; padding: 2px 10px; font-size: 12.5px; margin: 2px 4px 2px 0; }
+  .badge { padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
+  .s-positive { background: rgba(46,204,113,.15); color: var(--good); }
+  .s-negative { background: rgba(255,92,92,.15); color: var(--bad); }
+  .s-neutral  { background: rgba(154,167,180,.15); color: var(--muted); }
+  .s-mixed    { background: rgba(241,196,15,.15); color: var(--warn); }
+
+  details { border-top: 1px solid var(--border); }
+  details > summary { cursor: pointer; padding: 12px 2px; font-weight: 600; list-style: none; display:flex; justify-content:space-between; align-items:center; }
+  details > summary::-webkit-details-marker { display:none; }
+  details > summary .count { color: var(--muted); font-weight: 400; font-size: 13px; }
+  details > .inner { padding: 4px 2px 16px; }
+
+  table { width:100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align:left; padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .ts { color: var(--accent); cursor: pointer; white-space: nowrap; font-variant-numeric: tabular-nums; text-decoration: underline dotted; }
+  .ts:hover { color: #9ac4ff; }
+  .mut { color: var(--muted); }
+  .scene { border:1px solid var(--border); border-radius:10px; padding:12px 14px; margin-bottom:10px; background: var(--panel-2); }
+  .scene h4 { margin:0 0 4px; }
+  .pass { color: var(--good); } .fail { color: var(--bad); } .na { color: var(--muted); }
+  .sev-high { color: var(--bad); } .sev-medium { color: var(--warn); } .sev-low { color: var(--muted); }
+  .err { color: var(--bad); }
+
+  /* Q&A */
+  .qa-vids { display:flex; flex-wrap:wrap; gap:8px; margin-bottom: 10px; }
+  .qa-vids label { display:flex; gap:6px; align-items:center; background: var(--panel-2); border:1px solid var(--border); border-radius:8px; padding:6px 10px; font-size:13.5px; cursor:pointer; }
+  .answer { white-space: pre-wrap; background: var(--panel-2); border:1px solid var(--border); border-radius:10px; padding:14px; margin-top:12px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎬 Video Analysis &amp; Validation</h1>
+  <p>Upload one or more videos. The AI identifies scenes, objects, on-screen text, people, logos, speech, key moments, sentiment and runs QA checks — then you can ask it questions.</p>
+</header>
+
+<div class="wrap">
+
+  <!-- Upload -->
+  <div class="card">
+    <div class="head">1 · Upload videos</div>
+    <div class="body">
+      <div id="drop" class="drop">
+        <strong>Click to choose videos</strong> or drag &amp; drop here
+        <small>mp4, mov, webm, mkv, avi… · multiple allowed</small>
+        <input id="file" type="file" accept="video/*" multiple class="hidden" />
+      </div>
+      <div id="filelist" class="filelist"></div>
+
+      <label class="fld" for="custom">Optional — custom instructions or questions to focus the analysis</label>
+      <textarea id="custom" rows="2" placeholder="e.g. Does the brand logo appear in the first 5 seconds? Is there any profanity? Check it matches our ad brief."></textarea>
+
+      <label class="fld" for="model">AI model — used for analysis and Q&amp;A. If one is overloaded, pick another and retry.</label>
+      <select id="model"><option value="">Loading models…</option></select>
+
+      <div class="row" style="margin-top:14px;">
+        <button id="analyze" disabled>Analyze</button>
+        <button id="clear" class="secondary">Clear</button>
+      </div>
+      <div id="status" class="status hidden"></div>
+    </div>
+  </div>
+
+  <!-- Results -->
+  <div id="results"></div>
+
+  <!-- Q&A -->
+  <div id="qa-card" class="card hidden">
+    <div class="head">3 · Ask questions about the video(s)</div>
+    <div class="body">
+      <div id="qa-vids" class="qa-vids"></div>
+      <div class="row">
+        <input id="question" type="text" placeholder="e.g. What happens at 00:42? Which video is more positive in tone?" style="flex:1; min-width:220px;" />
+        <button id="ask">Ask</button>
+      </div>
+      <div id="qa-status" class="status hidden"></div>
+      <div id="answer" class="answer hidden"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const $ = (s, el=document) => el.querySelector(s);
+const $$ = (s, el=document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+let selectedFiles = [];          // File objects chosen by the user
+const analyzed = {};             // video_id -> { filename, analysis, url }
+
+/* ---------- model dropdown ---------- */
+async function loadModels() {
+  const sel = $("#model");
+  try {
+    const res = await fetch("/api/models");
+    const data = await res.json();
+    const models = data.models || [];
+    if (!models.length) throw new Error("no models");
+    sel.innerHTML = models.map(m =>
+      `<option value="${esc(m.id)}" ${m.id === data.default ? "selected" : ""}>${esc(m.label || m.id)}</option>`
+    ).join("");
+  } catch {
+    // Fallback so the app still works if /api/models is unreachable.
+    sel.innerHTML = `<option value="" selected>Default (server setting)</option>`;
+  }
+}
+loadModels();
+
+/* ---------- file selection ---------- */
+const drop = $("#drop"), fileInput = $("#file");
+drop.addEventListener("click", () => fileInput.click());
+["dragenter","dragover"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add("hover"); }));
+["dragleave","drop"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove("hover"); }));
+drop.addEventListener("drop", ev => addFiles(ev.dataTransfer.files));
+fileInput.addEventListener("change", () => addFiles(fileInput.files));
+
+function addFiles(list) {
+  for (const f of list) {
+    if (!selectedFiles.some(x => x.name === f.name && x.size === f.size)) selectedFiles.push(f);
+  }
+  renderFileList();
+}
+function renderFileList() {
+  const box = $("#filelist");
+  box.innerHTML = selectedFiles.map((f, i) =>
+    `<div class="f"><span>${esc(f.name)} <span class="mut">· ${(f.size/1048576).toFixed(1)} MB</span></span>
+     <button data-i="${i}" title="remove">✕</button></div>`).join("");
+  $$("button[data-i]", box).forEach(b => b.onclick = () => { selectedFiles.splice(+b.dataset.i, 1); renderFileList(); });
+  $("#analyze").disabled = selectedFiles.length === 0;
+}
+$("#clear").onclick = () => {
+  selectedFiles = []; renderFileList(); $("#custom").value = "";
+  $("#results").innerHTML = ""; $("#qa-card").classList.add("hidden");
+  $("#qa-vids").innerHTML = ""; $("#answer").classList.add("hidden");
+  Object.keys(analyzed).forEach(k => delete analyzed[k]);
+};
+
+/* ---------- analyze ---------- */
+$("#analyze").onclick = async () => {
+  const status = $("#status");
+  const modelSel = $("#model");
+  const modelLabel = modelSel.options[modelSel.selectedIndex]?.text || "default model";
+  status.classList.remove("hidden");
+  status.innerHTML = `<span class="spinner"></span> Uploading & analyzing ${selectedFiles.length} video(s) with <strong>${esc(modelLabel)}</strong>… this can take a minute or two.`;
+  $("#analyze").disabled = true;
+
+  const fd = new FormData();
+  selectedFiles.forEach(f => fd.append("files", f));
+  fd.append("custom_instructions", $("#custom").value || "");
+  fd.append("model", $("#model").value || "");
+
+  try {
+    const res = await fetch("/api/analyze", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Analysis failed.");
+    status.classList.add("hidden");
+    renderResults(data.results);
+  } catch (e) {
+    status.innerHTML = `<span class="err">⚠ ${esc(e.message)}</span>`;
+  } finally {
+    $("#analyze").disabled = selectedFiles.length === 0;
+  }
+};
+
+/* ---------- time helpers ---------- */
+function tsToSeconds(ts) {
+  if (ts == null) return null;
+  const parts = String(ts).trim().split(":").map(Number);
+  if (parts.some(isNaN) || !parts.length) return null;
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+function tsLink(ts, vid) {
+  if (ts == null || ts === "") return "";
+  const secs = tsToSeconds(ts);
+  if (secs == null) return `<span class="mut">${esc(ts)}</span>`;
+  return `<span class="ts" data-vid="${vid}" data-secs="${secs}">${esc(ts)}</span>`;
+}
+function sentimentBadge(s) {
+  const label = (typeof s === "object" ? s?.label : s) || "neutral";
+  const cls = { positive:"s-positive", negative:"s-negative", neutral:"s-neutral", mixed:"s-mixed" }[String(label).toLowerCase()] || "s-neutral";
+  return `<span class="badge ${cls}">${esc(label)}</span>`;
+}
+
+/* ---------- rendering ---------- */
+function renderResults(results) {
+  const root = $("#results");
+  root.innerHTML = "";
+  results.forEach(r => {
+    if (r.error) {
+      root.insertAdjacentHTML("beforeend",
+        `<div class="card"><div class="head">${esc(r.filename||"Video")}</div><div class="body err">⚠ ${esc(r.error)}</div></div>`);
+      return;
+    }
+    const file = selectedFiles.find(f => f.name === r.filename);
+    const url = file ? URL.createObjectURL(file) : null;
+    analyzed[r.video_id] = { filename: r.filename, analysis: r.analysis, url };
+    root.insertAdjacentHTML("beforeend", renderVideoCard(r.video_id, r.filename, r.analysis, url));
+  });
+
+  // wire timestamp seeking
+  $$(".ts").forEach(el => el.onclick = () => {
+    const v = $(`video[data-vid="${el.dataset.vid}"]`);
+    if (v) { v.currentTime = +el.dataset.secs; v.scrollIntoView({behavior:"smooth", block:"center"}); v.play().catch(()=>{}); }
+  });
+
+  buildQAPanel();
+  $("#results").scrollIntoView({ behavior: "smooth" });
+}
+
+function section(title, count, inner) {
+  if (!inner) return "";
+  const c = count != null ? `<span class="count">${count}</span>` : "";
+  return `<details><summary>${esc(title)} ${c}</summary><div class="inner">${inner}</div></details>`;
+}
+function arr(x) { return Array.isArray(x) ? x : []; }
+
+function renderVideoCard(vid, filename, a, url) {
+  a = a || {};
+  const ov = a.video_overview || {};
+  const player = url ? `<video data-vid="${vid}" src="${url}" controls preload="metadata"></video>` : "";
+
+  const overview = `
+    <div class="vid-head">
+      ${player}
+      <div class="ov">
+        <div style="margin-bottom:8px;">${sentimentBadge(ov.overall_sentiment)}
+          ${ov.likely_content_type ? `<span class="chip">${esc(ov.likely_content_type)}</span>`:""}
+          ${ov.duration_estimate ? `<span class="chip">⏱ ${esc(ov.duration_estimate)}</span>`:""}
+          ${arr(ov.languages).map(l=>`<span class="chip">${esc(l)}</span>`).join("")}
+        </div>
+        <p style="margin:6px 0;"><strong>${esc(ov.one_line_summary||"")}</strong></p>
+        <p class="mut" style="margin:6px 0;">${esc(ov.detailed_summary||"")}</p>
+        ${ov.overall_sentiment?.rationale ? `<p class="mut" style="font-size:13px;">Sentiment: ${esc(ov.overall_sentiment.rationale)}</p>`:""}
+      </div>
+    </div>`;
+
+  const scenes = arr(a.scenes).map(s => `
+    <div class="scene">
+      <h4>#${esc(s.index)} · ${tsLink(s.start,vid)}–${tsLink(s.end,vid)} · ${esc(s.title||"")} ${sentimentBadge(s.sentiment)}</h4>
+      <div>${esc(s.description||"")}</div>
+      <div class="mut" style="font-size:13px; margin-top:4px;">
+        ${s.setting?`Setting: ${esc(s.setting)} · `:""}${s.transition_in?`Transition: ${esc(s.transition_in)}`:""}</div>
+      ${(arr(s.key_objects).length||arr(s.people).length||arr(s.logos).length||arr(s.on_screen_text).length) ? `<div style="margin-top:6px;">
+        ${arr(s.people).map(p=>`<span class="chip">👤 ${esc(p)}</span>`).join("")}
+        ${arr(s.key_objects).map(o=>`<span class="chip">${esc(o)}</span>`).join("")}
+        ${arr(s.logos).map(l=>`<span class="chip">™ ${esc(l)}</span>`).join("")}
+        ${arr(s.on_screen_text).map(t=>`<span class="chip">“${esc(t)}”</span>`).join("")}
+      </div>`:""}
+    </div>`).join("");
+
+  const timeline = arr(a.timeline).length ? `<table><tbody>${arr(a.timeline).map(t=>
+    `<tr><td class="ts-cell">${tsLink(t.timestamp,vid)}</td><td>${esc(t.observation)}</td></tr>`).join("")}</tbody></table>` : "";
+
+  const keymoments = arr(a.key_moments).length ? `<table>
+    <thead><tr><th>Time</th><th>Moment</th><th>Why it matters</th><th>Importance</th></tr></thead><tbody>
+    ${arr(a.key_moments).map(k=>`<tr><td>${tsLink(k.timestamp,vid)}</td><td>${esc(k.title)}</td><td>${esc(k.why_it_matters)}</td><td>${esc(k.importance)}</td></tr>`).join("")}
+    </tbody></table>` : "";
+
+  const people = arr(a.people).length ? `<table>
+    <thead><tr><th>Person</th><th>Description</th><th>Actions</th><th>Appears</th><th>ID conf.</th></tr></thead><tbody>
+    ${arr(a.people).map(p=>`<tr><td>${esc(p.label)}</td><td>${esc(p.description)}</td><td>${esc(p.actions)}</td>
+      <td>${arr(p.appears).map(t=>tsLink(t,vid)).join(", ")}</td><td>${esc(p.identity_confidence||"")}</td></tr>`).join("")}
+    </tbody></table>` : "";
+
+  const objects = arr(a.objects).length ? `<table>
+    <thead><tr><th>Object</th><th>First seen</th><th>Seen at</th><th>Notes</th></tr></thead><tbody>
+    ${arr(a.objects).map(o=>`<tr><td>${esc(o.name)}</td><td>${tsLink(o.first_seen,vid)}</td>
+      <td>${arr(o.timestamps).map(t=>tsLink(t,vid)).join(", ")}</td><td>${esc(o.notes||"")}</td></tr>`).join("")}
+    </tbody></table>` : "";
+
+  const ocr = arr(a.on_screen_text).length ? `<table>
+    <thead><tr><th>Time</th><th>Text</th><th>Type</th><th>Location</th></tr></thead><tbody>
+    ${arr(a.on_screen_text).map(t=>`<tr><td>${tsLink(t.timestamp,vid)}</td><td>“${esc(t.text)}”</td><td>${esc(t.type||"")}</td><td>${esc(t.location||"")}</td></tr>`).join("")}
+    </tbody></table>` : "";
+
+  const logos = arr(a.logos_brands).length ? `<table>
+    <thead><tr><th>Brand / logo</th><th>Seen at</th><th>Confidence</th></tr></thead><tbody>
+    ${arr(a.logos_brands).map(l=>`<tr><td>${esc(l.name)}</td><td>${arr(l.timestamps).map(t=>tsLink(t,vid)).join(", ")}</td><td>${esc(l.confidence||"")}</td></tr>`).join("")}
+    </tbody></table>` : "";
+
+  const sa = a.speech_audio || {};
+  const transcript = arr(sa.transcript).length ? `<table>
+    <thead><tr><th>Time</th><th>Speaker</th><th>Speech</th><th>Tone</th></tr></thead><tbody>
+    ${arr(sa.transcript).map(t=>`<tr><td>${tsLink(t.start,vid)}</td><td>${esc(t.speaker||"")}</td><td>${esc(t.text)}</td><td>${sentimentBadge(t.sentiment)}</td></tr>`).join("")}
+    </tbody></table>` : "";
+  const nonspeech = arr(sa.non_speech_audio).length ? `<p class="mut" style="margin-top:10px;">Non-speech audio: ${
+    arr(sa.non_speech_audio).map(n=>`${tsLink(n.timestamp,vid)} ${esc(n.type)} — ${esc(n.description)}`).join(" · ")}</p>` : "";
+  const music = sa.background_music ? `<p class="mut">Background music: ${sa.background_music.present?"yes":"no"}${sa.background_music.description?` — ${esc(sa.background_music.description)}`:""}</p>`:"";
+  const speech = (transcript || nonspeech || music) ? (transcript + nonspeech + music) : "";
+
+  const st = arr(a.sentiment_timeline).length ? `<table>
+    <thead><tr><th>Time</th><th>Visual</th><th>Audio</th><th>Note</th></tr></thead><tbody>
+    ${arr(a.sentiment_timeline).map(s=>`<tr><td>${tsLink(s.timestamp,vid)}</td><td>${sentimentBadge(s.visual_sentiment)}</td><td>${sentimentBadge(s.audio_sentiment)}</td><td>${esc(s.note||"")}</td></tr>`).join("")}
+    </tbody></table>` : "";
+
+  // Validation
+  const val = a.validation || {};
+  const tq = val.technical_quality || {};
+  const checks = arr(val.checks).length ? `<table><thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead><tbody>
+    ${arr(val.checks).map(c=>`<tr><td>${esc(c.check)}</td><td class="${({pass:'pass',fail:'fail'})[c.result]||'na'}">${esc(c.result)}</td><td>${esc(c.detail||"")}</td></tr>`).join("")}
+    </tbody></table>` : "";
+  const issues = arr(tq.issues).length ? `<p class="mut" style="margin-top:10px;">Quality issues:</p><table><tbody>
+    ${arr(tq.issues).map(i=>`<tr><td>${tsLink(i.timestamp,vid)}</td><td>${esc(i.type)}</td><td>${esc(i.description)}</td></tr>`).join("")}</tbody></table>`:"";
+  const flags = arr(val.content_flags).length ? `<p class="mut" style="margin-top:10px;">Content flags:</p><table><tbody>
+    ${arr(val.content_flags).map(f=>`<tr><td>${tsLink(f.timestamp,vid)}</td><td class="sev-${esc(f.severity)}">${esc(f.category)} (${esc(f.severity)})</td><td>${esc(f.description)}</td></tr>`).join("")}</tbody></table>`:"";
+  const quality = `<p class="mut">Resolution: ${esc(tq.resolution_guess||"?")} · Aspect ratio: ${esc(tq.aspect_ratio||"?")}</p>`;
+  const validation = checks + quality + issues + flags;
+
+  const custom = arr(a.custom_findings).length ? arr(a.custom_findings).map(c=>`
+    <div class="scene"><strong>${esc(c.request)}</strong>
+      <div style="margin-top:4px;">${esc(c.answer)}</div>
+      <div class="mut" style="font-size:13px;margin-top:4px;">Evidence: ${arr(c.evidence_timestamps).map(t=>tsLink(t,vid)).join(", ")||"—"} · confidence: ${esc(c.confidence||"")}</div>
+    </div>`).join("") : "";
+
+  const lim = a.limitations_confidence || {};
+  const limitations = (lim.overall_confidence||lim.notes) ?
+    `<p>Overall confidence: <strong>${esc(lim.overall_confidence||"")}</strong></p><p class="mut">${esc(lim.notes||"")}</p>` : "";
+
+  return `<div class="card">
+    <div class="head">📹 ${esc(filename||"Video")} <span class="count">· ${vid}</span></div>
+    <div class="body">
+      ${overview}
+      ${section("Scenes & scene changes", arr(a.scenes).length, scenes)}
+      ${section("Timeline — what happens when", arr(a.timeline).length, timeline)}
+      ${section("Key moments", arr(a.key_moments).length, keymoments)}
+      ${section("People", arr(a.people).length, people)}
+      ${section("Objects", arr(a.objects).length, objects)}
+      ${section("On-screen text (OCR)", arr(a.on_screen_text).length, ocr)}
+      ${section("Logos & brands", arr(a.logos_brands).length, logos)}
+      ${section("Speech & audio", arr(sa.transcript).length, speech)}
+      ${section("Sentiment over time", arr(a.sentiment_timeline).length, st)}
+      ${section("Validation & QA", arr(val.checks).length, validation)}
+      ${custom ? section("Custom findings", arr(a.custom_findings).length, custom) : ""}
+      ${limitations ? section("Limitations & confidence", null, limitations) : ""}
+    </div>
+  </div>`;
+}
+
+/* ---------- Q&A ---------- */
+function buildQAPanel() {
+  const ids = Object.keys(analyzed);
+  if (!ids.length) return;
+  $("#qa-card").classList.remove("hidden");
+  $("#qa-vids").innerHTML = ids.map((id, i) =>
+    `<label><input type="checkbox" value="${id}" ${i===0?"checked":""}/> ${esc(analyzed[id].filename||id)}</label>`).join("");
+}
+$("#ask").onclick = async () => {
+  const ids = $$("#qa-vids input:checked").map(c => c.value);
+  const q = $("#question").value.trim();
+  if (!ids.length) return alert("Select at least one video.");
+  if (!q) return alert("Type a question.");
+  const status = $("#qa-status"), ans = $("#answer");
+  status.classList.remove("hidden"); ans.classList.add("hidden");
+  status.innerHTML = `<span class="spinner"></span> Thinking…`;
+  $("#ask").disabled = true;
+  try {
+    const res = await fetch("/api/ask", {
+      method: "POST", headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({ video_ids: ids, question: q, model: $("#model").value || null })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Failed.");
+    status.classList.add("hidden");
+    ans.textContent = data.answer || "(no answer)";
+    ans.classList.remove("hidden");
+  } catch (e) {
+    status.innerHTML = `<span class="err">⚠ ${esc(e.message)}</span>`;
+  } finally {
+    $("#ask").disabled = false;
+  }
+};
+$("#question").addEventListener("keydown", e => { if (e.key === "Enter") $("#ask").click(); });
+</script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+# Secrets — never commit your real API key
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Sample / test videos (too large for git; keep them local only)
+samples/*
+!samples/README.md
+*.mp4
+*.mov
+*.webm
+*.mkv
+*.avi
+*.m4v
+*.mpeg
+*.mpg
+*.3gp
+*.flv
+*.wmv
+
+# OS / editor junk
+.DS_Store
+Thumbs.db

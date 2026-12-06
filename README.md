@@ -1,0 +1,115 @@
+# 🎬 Video Analysis & Validation
+
+Upload one or more videos and get an AI-generated, timestamp-anchored analysis:
+scenes & scene changes, objects, on-screen text (OCR), people, logos/brands,
+speech transcript, non-speech audio, key moments, sentiment over time, and a
+QA/validation pass (technical quality, content flags, pass/fail checks). You can
+then **ask free-form questions** about the video(s) — including comparisons
+across multiple videos.
+
+Powered by **Google Gemini** (native video + audio understanding) with a
+**FastAPI** backend and a single self-contained HTML page. You **pick the Gemini
+model from a dropdown** right on the page — the easiest fix when a model is busy
+or overloaded: just choose another and re-run, no restart needed.
+
+```
+VidVerify/
+├── Prompt.md                 # Master analysis + Q&A prompt (edit to change AI behavior)
+├── requirements.txt
+├── .env.example              # Copy to .env and add your GEMINI_API_KEY
+├── .gitignore                # Ignores .env, .venv, and sample videos
+├── README.md
+├── samples/                  # Put your own test videos here (git-ignored; not committed)
+└── backend/
+    ├── main.py               # FastAPI app: /api/analyze, /api/ask, /api/models, serves the UI
+    ├── analyzer.py           # Gemini Files API upload + structured analysis; model list
+    └── static/
+        └── index.html        # Upload UI, model picker, results, clickable timestamps, Q&A
+```
+
+## Setup
+
+From this folder (`video_validation/`), run each line separately. Note: in
+**Windows PowerShell, `&&` does not work** — don't chain commands with it.
+
+**Windows — PowerShell:**
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1          # NOTE: the .ps1 script, not bare "activate"
+pip install -r requirements.txt
+copy .env.example .env              # then edit .env and set GEMINI_API_KEY=...
+```
+
+**Windows — cmd.exe:**
+```bat
+python -m venv .venv
+.venv\Scripts\activate.bat
+pip install -r requirements.txt
+copy .env.example .env
+```
+
+**macOS / Linux:**
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+Get a free Gemini API key at https://aistudio.google.com/apikey and put it in
+`.env` as `GEMINI_API_KEY=...`.
+
+> If PowerShell ever refuses to run `Activate.ps1` with a "running scripts is
+> disabled" error, allow it for the current session only:
+> `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`
+
+## Run
+
+```bash
+cd backend
+uvicorn main:app --reload --port 8000
+```
+
+Open **http://localhost:8000** → choose videos → pick a **model** (optional) →
+**Analyze** → explore the results → ask questions.
+
+## How it works
+
+1. Each uploaded video is sent to Gemini's **Files API** and the app waits until
+   it's processed.
+2. The **master prompt** (`Prompt.md`) asks Gemini for one strict JSON object
+   covering every analysis dimension; the UI renders it into sections.
+3. The **model dropdown** lets you choose which Gemini model runs the analysis
+   and Q&A. If one returns a busy/overloaded error, pick a lighter model (e.g.
+   `gemini-3.5-flash-lite`) and run again — the backend also auto-retries
+   transient overloads with exponential backoff before surfacing an error.
+4. Clicking any **timestamp** seeks the in-browser video player to that moment.
+5. **Q&A** re-uses the already-uploaded file(s) (no re-upload) so follow-up
+   questions are fast; select multiple videos to compare them.
+
+## Customizing
+
+- **Change what the AI reports** — edit `Prompt.md`. The backend re-reads it on
+  every request, so no restart is needed. The JSON schema in that file is the
+  contract the UI renders against; if you add/rename top-level keys, update
+  `static/index.html` accordingly.
+- **Model** — pick the model from the **dropdown on the page** (per request, no
+  restart). This is the easiest fix when a model is busy/overloaded: just choose
+  another (e.g. `gemini-3.5-flash-lite`, which is lighter) and re-run. The
+  `GEMINI_MODEL` value in `.env` sets which model is **pre-selected** (default
+  `gemini-3.5-flash`). The dropdown list lives in `backend/analyzer.py`
+  (`AVAILABLE_MODELS`) — the server exposes it at `GET /api/models`. Note:
+  `gemini-2.5-*` is retired for new API keys.
+- **Upload limit** — set `MAX_UPLOAD_MB` in `.env` (default 500).
+
+## Notes & limits
+
+- Gemini samples video frames (≈1 fps by default) and processes the audio track,
+  so very fast events between sampled frames may be missed. The prompt instructs
+  the model to flag uncertainty rather than guess.
+- Uploaded files live on Gemini's Files API for ~48h; the in-memory video
+  registry is cleared when you restart the server.
+- Supported inputs: mp4, mov, webm, mkv, avi, m4v, mpeg, mpg, 3gp, flv, wmv.
+- The `samples/` folder is a convenience spot for your own test clips. It is
+  **git-ignored**, so videos there are never committed — upload them through the
+  web UI as usual.
