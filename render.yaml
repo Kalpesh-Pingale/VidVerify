@@ -14,7 +14,8 @@ services:
     name: vidverify
     runtime: python
     plan: free
-    region: singapore          # closest free region to India; change if you like
+    region: oregon             # US region — Gemini API blocks many non-US datacenter IPs
+                               # ("User location is not supported"). US IPs generally work.
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --app-dir backend
     envVars:
