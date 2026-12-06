@@ -102,6 +102,24 @@ Open **http://localhost:8000** → choose videos → pick a **model** (optional)
   `gemini-2.5-*` is retired for new API keys.
 - **Upload limit** — set `MAX_UPLOAD_MB` in `.env` (default 500).
 
+## Deploy (public URL)
+
+The app serves both the API and the web page, so a **single** always-on Python
+host runs everything — no separate frontend/Vercel deploy. A `render.yaml`
+blueprint is included for [Render](https://render.com):
+
+1. Push this repo to GitHub (already done).
+2. In Render (signed in): **New + → Blueprint** → select `Kalpesh-Pingale/VidVerify`.
+3. Render reads `render.yaml` and pre-fills the build/start commands.
+4. When prompted, paste your **`GEMINI_API_KEY`** (kept out of git via `sync: false`).
+5. **Apply** → you get a public HTTPS URL like `https://vidverify.onrender.com`.
+
+> Free tier sleeps after ~15 min idle (first request then takes ~30–60s to wake).
+> Railway and Fly.io work the same way if you prefer them. Vercel is **not**
+> suitable for the backend: serverless caps the request body at ~4.5 MB (breaks
+> video uploads), has short execution timeouts, and loses the in-memory video
+> registry between calls.
+
 ## Notes & limits
 
 - Gemini samples video frames (≈1 fps by default) and processes the audio track,

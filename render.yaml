@@ -1,0 +1,27 @@
+# Render Blueprint — deploys the FastAPI app (API + web UI) as ONE web service.
+#
+# How to use (in your browser, already signed in to Render):
+#   1. Render Dashboard → "New +" → "Blueprint"
+#   2. Connect/select the GitHub repo  Kalpesh-Pingale/VidVerify
+#   3. Render reads this file and pre-fills everything below
+#   4. When prompted, paste your GEMINI_API_KEY (it is NOT stored in the repo)
+#   5. "Apply" → you get a public URL like  https://vidverify.onrender.com
+#
+# The app serves both the API (/api/*) and the HTML page (/), so this one URL
+# is the whole app — no separate frontend/Vercel deploy needed.
+services:
+  - type: web
+    name: vidverify
+    runtime: python
+    plan: free
+    region: singapore          # closest free region to India; change if you like
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --app-dir backend
+    envVars:
+      - key: GEMINI_API_KEY    # you enter this in the Render UI; sync:false keeps it out of git
+        sync: false
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      # Optional: raise/lower the per-file upload cap (MB). Default in code is 500.
+      - key: MAX_UPLOAD_MB
+        value: "500"
