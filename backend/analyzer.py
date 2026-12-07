@@ -295,36 +295,80 @@ class VideoAnalyzer:
 
     # -- Analysis --------------------------------------------------------- #
 
-    def analyze(self, gemini_file, custom_instructions: str = "", model: str | None = None) -> dict[str, Any]:
-        """Run the full structured analysis on an already-uploaded file."""
-        self.prompts.reload()  # pick up edits to Prompt.md without a restart
-        instruction = self.prompts.analysis
-        if custom_instructions.strip():
-            instruction += (
-                "\n\n### CUSTOM\nThe user supplied these extra instructions/questions; "
-                "address them in `custom_findings`:\n" + custom_instructions.strip()
-            )
-
-        cfg_kwargs: dict[str, Any] = dict(
+    def _analysis_config(self, temperature: float) -> "types.GenerateContentConfig":
+        """Build the generation config for an analysis call."""
+        kw: dict[str, Any] = dict(
             system_instruction=self.prompts.system,
-            temperature=0.2,
+            temperature=temperature,
             response_mime_type="application/json",
         )
         ss = _safety_settings()
         if ss:
-            cfg_kwargs["safety_settings"] = ss
+            kw["safety_settings"] = ss
         # Optional: raise the output cap for long videos to avoid truncated JSON.
         # Only applied when set, so we never lower the model's own default.
         mot = os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "").strip()
         if mot.isdigit():
-            cfg_kwargs["max_output_tokens"] = int(mot)
+            kw["max_output_tokens"] = int(mot)
+        return types.GenerateContentConfig(**kw)
 
-        response = self._generate(
-            model=model,
-            contents=[gemini_file, instruction],
-            config=types.GenerateContentConfig(**cfg_kwargs),
+    def analyze(
+        self,
+        gemini_file,
+        custom_instructions: str = "",
+        model: str | None = None,
+        max_attempts: int = 3,
+    ) -> dict[str, Any]:
+        """Run the full structured analysis on an already-uploaded file.
+
+        Self-healing: if the model returns something that can't be parsed as JSON
+        (common under overload — trailing commas, truncation, stray prose), the
+        request is retried with a stricter "valid JSON only" correction and a
+        lower temperature, up to `max_attempts` times before giving up.
+        """
+        self.prompts.reload()  # pick up edits to Prompt.md without a restart
+        base_instruction = self.prompts.analysis
+        if custom_instructions.strip():
+            base_instruction += (
+                "\n\n### CUSTOM\nThe user supplied these extra instructions/questions; "
+                "address them in `custom_findings`:\n" + custom_instructions.strip()
+            )
+
+        last_err: Exception | None = None
+        for attempt in range(1, max_attempts + 1):
+            instruction = base_instruction
+            temperature = 0.2
+            if attempt > 1:
+                # Self-heal: tell the model its last reply was invalid and tighten up.
+                temperature = 0.1
+                instruction += (
+                    "\n\n### IMPORTANT — OUTPUT FORMAT CORRECTION\n"
+                    "Your previous reply could NOT be parsed as JSON. Return ONLY a "
+                    "single valid JSON object that matches the schema above — no "
+                    "markdown fences, no comments, no trailing commas, and no text "
+                    "before or after the object."
+                )
+
+            response = self._generate(
+                model=model,
+                contents=[gemini_file, instruction],
+                config=self._analysis_config(temperature),
+            )
+            try:
+                return _parse_json(response.text)
+            except (ValueError, json.JSONDecodeError) as e:
+                last_err = e
+                snippet = (response.text or "")[:500].replace("\n", " ")
+                print(
+                    f"[self-heal] analyze attempt {attempt}/{max_attempts}: "
+                    f"unparseable JSON ({e}). Raw start: {snippet!r}"
+                )
+
+        raise RuntimeError(
+            f"The model returned invalid JSON after {max_attempts} attempts "
+            f"({last_err}). It is likely overloaded — please try again in a moment, "
+            "or pick a different model from the dropdown."
         )
-        return _parse_json(response.text)
 
     # -- Q&A -------------------------------------------------------------- #
 
