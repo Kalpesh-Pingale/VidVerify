@@ -258,17 +258,27 @@ class VideoAnalyzer:
 
     # -- Generation with retry ------------------------------------------- #
 
-    # Transient conditions worth retrying: overload (503), rate limit (429),
-    # and gateway/internal errors.
-    _RETRY_CODES = {429, 500, 502, 503, 504}
-    _RETRY_HINTS = ("unavailable", "overloaded", "high demand", "resource_exhausted", "try again")
+    def _error_code(self, err: Exception) -> int | None:
+        """Best-effort HTTP status code for an SDK error."""
+        code = getattr(err, "code", None) or getattr(err, "status_code", None)
+        if code is None:
+            m = re.match(r"\s*(\d{3})\b", str(err))  # e.g. "429 RESOURCE_EXHAUSTED: ..."
+            if m:
+                code = int(m.group(1))
+        return code if isinstance(code, int) else None
+
+    def _classify(self, err: Exception) -> str:
+        """'rate_limit' (429/quota), 'overload' (5xx/unavailable), or 'other'."""
+        code = self._error_code(err)
+        msg = str(err).lower()
+        if code == 429 or any(h in msg for h in ("resource_exhausted", "quota", "rate limit", "too many requests")):
+            return "rate_limit"
+        if code in {500, 502, 503, 504} or any(h in msg for h in ("unavailable", "overloaded", "high demand", "try again", "internal error")):
+            return "overload"
+        return "other"
 
     def _is_transient(self, err: Exception) -> bool:
-        code = getattr(err, "code", None) or getattr(err, "status_code", None)
-        if code in self._RETRY_CODES:
-            return True
-        msg = str(err).lower()
-        return any(h in msg for h in self._RETRY_HINTS)
+        return self._classify(err) in ("rate_limit", "overload")
 
     def _generate(self, *, model: str | None = None, max_attempts: int = 4, base_delay: float = 2.0, **kwargs):
         """Call generate_content, retrying transient errors with exponential backoff."""
@@ -284,8 +294,17 @@ class VideoAnalyzer:
                 delay = min(base_delay * (2 ** (attempt - 1)), 20.0)
                 print(f"[retry] {use_model} attempt {attempt} failed ({err}); retrying in {delay:.0f}s")
                 time.sleep(delay)
-        # Give the caller a clean, actionable message for the common overload case.
+        # Give the caller a clean, actionable message tailored to the real cause.
         if last_err is not None and self._is_transient(last_err):
+            if self._classify(last_err) == "rate_limit":
+                raise RuntimeError(
+                    f"Gemini rejected the request with a rate-limit / quota error (HTTP 429) "
+                    f"after {max_attempts} tries. This is NOT general overload, and switching "
+                    f"models will not help — the quota is per project/API key. Video analysis "
+                    f"is very token-heavy, so free-tier limits are easy to hit. Options: wait a "
+                    f"minute and retry, use a shorter/smaller video, or enable billing on your "
+                    f"key at https://aistudio.google.com/ to raise the limits."
+                ) from last_err
             raise RuntimeError(
                 f"The model '{use_model}' is busy/overloaded (tried {max_attempts} times). "
                 "Please try again in a moment, or pick a different model from the dropdown "
