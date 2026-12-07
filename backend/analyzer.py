@@ -233,7 +233,7 @@ class VideoAnalyzer:
             contents=contents,
             config=types.GenerateContentConfig(
                 system_instruction=self.prompts.system,
-                temperature=0.3,
+                temperature=0.2,  # low temperature keeps answers grounded (anti-hallucination)
             ),
         )
         return (response.text or "").strip()
