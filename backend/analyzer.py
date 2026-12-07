@@ -89,29 +89,125 @@ def is_allowed_model(model: str) -> bool:
     return model in {m["id"] for m in list_available_models()}
 
 
+# Categories whose block threshold the Gemini API lets callers configure.
+_SAFETY_CATEGORIES = (
+    "HARM_CATEGORY_HATE_SPEECH",
+    "HARM_CATEGORY_DANGEROUS_CONTENT",
+    "HARM_CATEGORY_HARASSMENT",
+    "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+)
+_VALID_THRESHOLDS = {
+    "BLOCK_NONE", "BLOCK_ONLY_HIGH", "BLOCK_MEDIUM_AND_ABOVE",
+    "BLOCK_LOW_AND_ABOVE", "OFF",
+}
+
+
+def _safety_settings():
+    """Relax safety filters so this *analysis/validation* tool can describe and
+    flag sensitive content (violence, nudity, etc.) instead of refusing it.
+    Threshold is configurable via GEMINI_SAFETY_THRESHOLD (default BLOCK_NONE)."""
+    threshold = os.getenv("GEMINI_SAFETY_THRESHOLD", "BLOCK_NONE").strip().upper()
+    if threshold not in _VALID_THRESHOLDS:
+        threshold = "BLOCK_NONE"
+    try:
+        return [
+            types.SafetySetting(
+                category=getattr(types.HarmCategory, c),
+                threshold=getattr(types.HarmBlockThreshold, threshold),
+            )
+            for c in _SAFETY_CATEGORIES
+        ]
+    except Exception:  # noqa: BLE001 — never let safety-config break a request
+        return None
+
+
 # --------------------------------------------------------------------------- #
 #  JSON helpers
 # --------------------------------------------------------------------------- #
 
 
-def _parse_json(raw: str) -> dict[str, Any]:
-    """Parse model output into a dict, tolerating stray fences/preamble."""
-    if raw is None:
-        raise ValueError("Model returned an empty response.")
-    text = raw.strip()
-    # Strip ```json ... ``` fences if the model added them despite instructions.
+def _strip_fences(text: str) -> str:
+    """Remove ```json ... ``` fences the model may add despite instructions."""
+    text = text.strip()
     if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+        text = re.sub(r"^```[a-zA-Z0-9]*\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        # Fall back to the first balanced {...} block.
-        start = text.find("{")
+    return text.strip()
+
+
+def _remove_trailing_commas(s: str) -> str:
+    """Drop commas that sit right before a closing } or ] (invalid JSON)."""
+    return re.sub(r",(\s*[}\]])", r"\1", s)
+
+
+def _balance_json(s: str) -> str:
+    """Best-effort repair of truncated JSON: close an open string and any
+    unclosed objects/arrays so a partial-but-useful result can still be parsed."""
+    in_str = False
+    escape = False
+    stack: list[str] = []
+    for ch in s:
+        if in_str:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]":
+            if stack:
+                stack.pop()
+    result = s
+    if in_str:
+        result += '"'                      # close an unterminated string
+    result = re.sub(r",\s*$", "", result)  # drop a dangling trailing comma
+    for opener in reversed(stack):         # close unclosed brackets
+        result += "}" if opener == "{" else "]"
+    return result
+
+
+def _parse_json(raw: str) -> dict[str, Any]:
+    """Parse model output into a dict, tolerating fences, preamble/epilogue,
+    trailing commas, and truncation (common when the model is overloaded)."""
+    if raw is None or not str(raw).strip():
+        raise ValueError(
+            "The model returned an empty response (it may be overloaded or the "
+            "content may have been blocked). Try again, or pick a different model."
+        )
+    text = _strip_fences(raw)
+
+    # Candidate strings to try, narrowing toward the JSON object.
+    candidates = [text]
+    start = text.find("{")
+    if start != -1:
         end = text.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            return json.loads(text[start : end + 1])
-        raise
+        if end > start:
+            candidates.append(text[start : end + 1])
+        candidates.append(text[start:])  # from first "{" onward (handles truncation)
+
+    # Repairs to attempt on each candidate, from gentlest to most aggressive.
+    repairs = (
+        lambda s: s,
+        _remove_trailing_commas,
+        lambda s: _balance_json(_remove_trailing_commas(s)),
+    )
+
+    last_err: Exception | None = None
+    for cand in candidates:
+        for repair in repairs:
+            try:
+                return json.loads(repair(cand))
+            except json.JSONDecodeError as e:
+                last_err = e
+    raise ValueError(
+        f"Could not parse the model's response as JSON ({last_err}). "
+        "This usually happens when the model is overloaded and returns a "
+        "truncated/garbled reply — try again, or choose a different model."
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -209,14 +305,24 @@ class VideoAnalyzer:
                 "address them in `custom_findings`:\n" + custom_instructions.strip()
             )
 
+        cfg_kwargs: dict[str, Any] = dict(
+            system_instruction=self.prompts.system,
+            temperature=0.2,
+            response_mime_type="application/json",
+        )
+        ss = _safety_settings()
+        if ss:
+            cfg_kwargs["safety_settings"] = ss
+        # Optional: raise the output cap for long videos to avoid truncated JSON.
+        # Only applied when set, so we never lower the model's own default.
+        mot = os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "").strip()
+        if mot.isdigit():
+            cfg_kwargs["max_output_tokens"] = int(mot)
+
         response = self._generate(
             model=model,
             contents=[gemini_file, instruction],
-            config=types.GenerateContentConfig(
-                system_instruction=self.prompts.system,
-                temperature=0.2,
-                response_mime_type="application/json",
-            ),
+            config=types.GenerateContentConfig(**cfg_kwargs),
         )
         return _parse_json(response.text)
 
@@ -228,12 +334,17 @@ class VideoAnalyzer:
         prompt = self.prompts.qa.replace("{question}", question.strip())
         contents: list[Any] = list(gemini_files)
         contents.append(prompt)
+        qa_cfg: dict[str, Any] = dict(
+            system_instruction=self.prompts.system,
+            temperature=0.2,  # low temperature keeps answers grounded (anti-hallucination)
+        )
+        ss = _safety_settings()
+        if ss:
+            qa_cfg["safety_settings"] = ss
+
         response = self._generate(
             model=model,
             contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=self.prompts.system,
-                temperature=0.2,  # low temperature keeps answers grounded (anti-hallucination)
-            ),
+            config=types.GenerateContentConfig(**qa_cfg),
         )
         return (response.text or "").strip()
