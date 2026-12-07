@@ -66,6 +66,8 @@
   .vid-head video { width: 360px; max-width: 100%; border-radius: 10px; background:#000; }
   .vid-head .ov { flex: 1; min-width: 240px; }
   .chip { display:inline-block; background: var(--chip); border:1px solid var(--border); border-radius: 999px; padding: 2px 10px; font-size: 12.5px; margin: 2px 4px 2px 0; }
+  .chip-cat { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  .chip-warn { background: rgba(255,92,92,.15); color: var(--bad); border-color: rgba(255,92,92,.35); }
   .badge { padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
   .s-positive { background: rgba(46,204,113,.15); color: var(--good); }
   .s-negative { background: rgba(255,92,92,.15); color: var(--bad); }
@@ -95,6 +97,54 @@
   .qa-vids label { display:flex; gap:6px; align-items:center; background: var(--panel-2); border:1px solid var(--border); border-radius:8px; padding:6px 10px; font-size:13.5px; cursor:pointer; }
   .answer { white-space: pre-wrap; background: var(--panel-2); border:1px solid var(--border); border-radius:10px; padding:14px; margin-top:12px; }
   .hidden { display:none; }
+
+  /* Developed-by credit (bottom-left) */
+  .credit {
+    position: fixed; left: 12px; bottom: 12px; z-index: 50;
+    background: rgba(22,27,34,.85); border: 1px solid var(--border);
+    border-radius: 999px; padding: 5px 12px; font-size: 12px; color: var(--muted);
+    backdrop-filter: blur(4px); box-shadow: 0 2px 10px rgba(0,0,0,.25);
+  }
+  .credit strong { color: var(--text); }
+  @media (max-width: 640px) { .credit { font-size: 11px; padding: 4px 10px; } }
+
+  /* Print header is only for the PDF; hidden on screen */
+  #print-header { display: none; }
+
+  /* ---------- Print / Save-as-PDF: clean, light, ink-friendly report ---------- */
+  @media print {
+    @page { margin: 14mm; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body { background: #fff; color: #111; font-size: 12px; }
+    /* Hide the app chrome — keep only the results */
+    header, #card-upload, #qa-card, .credit, #results-toolbar { display: none !important; }
+    .wrap { max-width: none; margin: 0; padding: 0; }
+    #print-header { display: block !important; margin: 0 0 14px; }
+    #print-header h1 { font-size: 20px; margin: 0 0 2px; color: #111; }
+    #print-header p { margin: 0; color: #555; font-size: 12px; }
+
+    .card { background: #fff; border: 1px solid #bbb; margin-bottom: 14px; break-inside: avoid; }
+    .card > .head { background: #f2f2f2; color: #111; border-color: #ddd; }
+    .card > .body { padding: 10px 12px; }
+    video { display: none !important; }
+
+    /* Force all collapsible sections open in the PDF */
+    details { border-color: #ddd; break-inside: avoid; }
+    details > summary { color: #111; }
+    details > .inner { display: block !important; }
+    details > summary .count, .count { color: #666; }
+
+    table, th, td { border-color: #ccc; color: #111; }
+    th { color: #333; }
+    tr, .scene { break-inside: avoid; }
+    .scene { background: #fafafa; border-color: #ddd; }
+    .mut { color: #555; }
+    .ts { color: #111; text-decoration: none; }
+    .chip { background: #eee; border-color: #bbb; color: #222; }
+    .chip-cat { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+    .chip-warn { background: #fde7e7; border-color: #f3b4b4; color: #b42318; }
+    a { color: #111; }
+  }
 </style>
 </head>
 <body>
@@ -106,7 +156,7 @@
 <div class="wrap">
 
   <!-- Upload -->
-  <div class="card">
+  <div class="card" id="card-upload">
     <div class="head">1 · Upload videos</div>
     <div class="body">
       <div id="drop" class="drop">
@@ -130,6 +180,18 @@
     </div>
   </div>
 
+  <!-- Print-only report header (shown only when saving to PDF) -->
+  <div id="print-header">
+    <h1>🎬 Video Analysis Report</h1>
+    <p id="print-date"></p>
+  </div>
+
+  <!-- Results toolbar -->
+  <div id="results-toolbar" class="row hidden" style="justify-content:space-between; margin-bottom:12px;">
+    <span class="mut" style="font-size:13.5px;">2 · Results</span>
+    <button id="download-pdf" class="secondary" title="Save the analysis as a PDF">⬇ Download PDF</button>
+  </div>
+
   <!-- Results -->
   <div id="results"></div>
 
@@ -148,6 +210,8 @@
   </div>
 
 </div>
+
+<div class="credit">Developed by <strong>Kalpesh Pingale</strong></div>
 
 <script>
 const $ = (s, el=document) => el.querySelector(s);
@@ -200,6 +264,7 @@ function renderFileList() {
 $("#clear").onclick = () => {
   selectedFiles = []; renderFileList(); $("#custom").value = "";
   $("#results").innerHTML = ""; $("#qa-card").classList.add("hidden");
+  $("#results-toolbar").classList.add("hidden");
   $("#qa-vids").innerHTML = ""; $("#answer").classList.add("hidden");
   Object.keys(analyzed).forEach(k => delete analyzed[k]);
 };
@@ -249,6 +314,11 @@ function sentimentBadge(s) {
   const cls = { positive:"s-positive", negative:"s-negative", neutral:"s-neutral", mixed:"s-mixed" }[String(label).toLowerCase()] || "s-neutral";
   return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
+function matchBadge(m) {
+  const label = m || "—";
+  const cls = { match:"s-positive", partial:"s-mixed", mismatch:"s-negative", indeterminate:"s-neutral" }[String(m).toLowerCase()] || "s-neutral";
+  return `<span class="badge ${cls}">${esc(label)}</span>`;
+}
 
 /* ---------- rendering ---------- */
 function renderResults(results) {
@@ -272,9 +342,27 @@ function renderResults(results) {
     if (v) { v.currentTime = +el.dataset.secs; v.scrollIntoView({behavior:"smooth", block:"center"}); v.play().catch(()=>{}); }
   });
 
+  // Show the results toolbar (with the PDF download) and stamp the report date.
+  $("#results-toolbar").classList.remove("hidden");
+  $("#print-date").textContent = "Generated " + new Date().toLocaleString();
+
   buildQAPanel();
   $("#results").scrollIntoView({ behavior: "smooth" });
 }
+
+/* ---------- PDF export (via the browser's print → Save as PDF) ---------- */
+$("#download-pdf").onclick = () => {
+  // Expand every collapsible section so nothing is hidden in the PDF.
+  $$("#results details").forEach(d => d.open = true);
+  window.print();
+};
+let _origTitle = document.title;
+window.addEventListener("beforeprint", () => {
+  _origTitle = document.title;
+  const stamp = new Date().toISOString().slice(0, 10);
+  document.title = "VidVerify_Analysis_Report_" + stamp;
+});
+window.addEventListener("afterprint", () => { document.title = _origTitle; });
 
 function section(title, count, inner) {
   if (!inner) return "";
@@ -286,7 +374,17 @@ function arr(x) { return Array.isArray(x) ? x : []; }
 function renderVideoCard(vid, filename, a, url) {
   a = a || {};
   const ov = a.video_overview || {};
+  const cat = a.categorization || {};
   const player = url ? `<video data-vid="${vid}" src="${url}" controls preload="metadata"></video>` : "";
+
+  const sensitive = arr(cat.sensitive_content).filter(s => s && String(s).toLowerCase() !== "none");
+  const catRow = (cat.primary_category || arr(cat.tags).length || cat.maturity_rating || sensitive.length) ? `
+    <div style="margin-bottom:8px;">
+      ${cat.primary_category ? `<span class="chip chip-cat">🏷 ${esc(cat.primary_category)}</span>` : ""}
+      ${arr(cat.tags).map(t => `<span class="chip">${esc(t)}</span>`).join("")}
+      ${cat.maturity_rating ? `<span class="chip">🔞 ${esc(cat.maturity_rating)}</span>` : ""}
+      ${sensitive.map(s => `<span class="chip chip-warn">⚠ ${esc(s)}</span>`).join("")}
+    </div>` : "";
 
   const overview = `
     <div class="vid-head">
@@ -297,9 +395,11 @@ function renderVideoCard(vid, filename, a, url) {
           ${ov.duration_estimate ? `<span class="chip">⏱ ${esc(ov.duration_estimate)}</span>`:""}
           ${arr(ov.languages).map(l=>`<span class="chip">${esc(l)}</span>`).join("")}
         </div>
+        ${catRow}
         <p style="margin:6px 0;"><strong>${esc(ov.one_line_summary||"")}</strong></p>
         <p class="mut" style="margin:6px 0;">${esc(ov.detailed_summary||"")}</p>
         ${ov.overall_sentiment?.rationale ? `<p class="mut" style="font-size:13px;">Sentiment: ${esc(ov.overall_sentiment.rationale)}</p>`:""}
+        ${cat.rationale ? `<p class="mut" style="font-size:13px;">Category: ${esc(cat.rationale)}</p>`:""}
       </div>
     </div>`;
 
@@ -357,6 +457,20 @@ function renderVideoCard(vid, filename, a, url) {
   const music = sa.background_music ? `<p class="mut">Background music: ${sa.background_music.present?"yes":"no"}${sa.background_music.description?` — ${esc(sa.background_music.description)}`:""}</p>`:"";
   const speech = (transcript || nonspeech || music) ? (transcript + nonspeech + music) : "";
 
+  // Audio ↔ video relevance
+  const ava = a.audio_video_alignment || {};
+  const avaMismatches = arr(ava.mismatches).length ? `<p class="mut" style="margin-top:10px;">Mismatches:</p><table>
+    <thead><tr><th>Time</th><th>On screen</th><th>Audio</th><th>Issue</th><th>Severity</th></tr></thead><tbody>
+    ${arr(ava.mismatches).map(m=>`<tr><td>${tsLink(m.timestamp,vid)}</td><td>${esc(m.visual)}</td><td>${esc(m.audio)}</td><td>${esc(m.issue)}</td><td class="sev-${esc(String(m.severity||'').toLowerCase())}">${esc(m.severity||"")}</td></tr>`).join("")}
+    </tbody></table>` : "";
+  const ava_inner = (ava.match || ava.assessment || ava.expected_audio || ava.observed_audio || arr(ava.mismatches).length) ? `
+    <p style="margin:2px 0 8px;">Audio fits video: ${matchBadge(ava.match)}
+      ${ava.confidence ? `<span class="chip">confidence: ${esc(ava.confidence)}</span>`:""}</p>
+    ${ava.expected_audio ? `<p class="mut" style="margin:4px 0;"><strong>Expected audio:</strong> ${esc(ava.expected_audio)}</p>`:""}
+    ${ava.observed_audio ? `<p class="mut" style="margin:4px 0;"><strong>Observed audio:</strong> ${esc(ava.observed_audio)}</p>`:""}
+    ${ava.assessment ? `<p style="margin:6px 0;">${esc(ava.assessment)}</p>`:""}
+    ${avaMismatches}` : "";
+
   const st = arr(a.sentiment_timeline).length ? `<table>
     <thead><tr><th>Time</th><th>Visual</th><th>Audio</th><th>Note</th></tr></thead><tbody>
     ${arr(a.sentiment_timeline).map(s=>`<tr><td>${tsLink(s.timestamp,vid)}</td><td>${sentimentBadge(s.visual_sentiment)}</td><td>${sentimentBadge(s.audio_sentiment)}</td><td>${esc(s.note||"")}</td></tr>`).join("")}
@@ -397,6 +511,7 @@ function renderVideoCard(vid, filename, a, url) {
       ${section("On-screen text (OCR)", arr(a.on_screen_text).length, ocr)}
       ${section("Logos & brands", arr(a.logos_brands).length, logos)}
       ${section("Speech & audio", arr(sa.transcript).length, speech)}
+      ${section("Audio ↔ video relevance", arr(ava.mismatches).length || null, ava_inner)}
       ${section("Sentiment over time", arr(a.sentiment_timeline).length, st)}
       ${section("Validation & QA", arr(val.checks).length, validation)}
       ${custom ? section("Custom findings", arr(a.custom_findings).length, custom) : ""}

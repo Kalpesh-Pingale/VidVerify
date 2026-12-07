@@ -55,6 +55,21 @@ Cover every one of these dimensions:
 
 - **Overview** — what the video is, a one-line and a detailed summary, likely
   content type, languages spoken, and overall sentiment.
+- **Category / classification** — classify the video: a single best-fit
+  `primary_category` (e.g. Sports, News, Advertisement, Film/TV clip, Music
+  video, Gaming, Documentary, Tutorial/How-to, Vlog, Comedy, Crime/Thriller,
+  Surveillance/CCTV, Nature/Wildlife, Other), any additional category `tags`, a
+  `maturity_rating`, and which `sensitive_content` types are present
+  (e.g. violence, nudity/sexual, substances, graphic — cross-reference these
+  with the content flags in Validation). Base the category on both what is seen
+  and what is heard.
+- **Audio–video relevance** — judge whether the audio actually fits the visuals.
+  State the audio you would **expect** for this kind of video vs. what you
+  **actually hear**, and flag mismatches with timestamps. For example: a football
+  match should have live crowd noise and commentary, not scripted movie dialogue;
+  a news report should have an anchor/narrator; a music video should have music
+  matching the performance on screen. A mismatch can indicate replaced/overdubbed
+  audio, a wrong soundtrack, or edited/misleading content — report it as such.
 - **Scenes & scene changes** — segment the video into scenes. For each, give the
   time span, a title, a description of what happens, the setting, how the scene
   transitions in (`cut`, `fade`, `dissolve`, `wipe`, `none`), and its sentiment.
@@ -97,6 +112,9 @@ Run each of these and report `pass` / `fail` / `n_a` with a short detail:
 - `no_black_or_blank_frames` — free of sustained black/blank frames?
 - `no_freeze_frames` — free of frozen/stuck video?
 - `audio_video_in_sync` — does speech appear lip-synced where faces are visible?
+- `audio_matches_video` — does the audio suit the visual content (e.g. commentary
+  over a sports match, dialogue in a drama) rather than being mismatched,
+  overdubbed, or an unrelated soundtrack?
 - `no_obvious_quality_issues` — free of heavy compression artifacts, blur, or shake?
 - `brand_safe` — free of content that would fail typical brand-safety rules?
 
@@ -121,6 +139,14 @@ Do not add keys that are not listed. Return JSON only.
       "score": 0.0,
       "rationale": "string"
     }
+  },
+  "categorization": {
+    "primary_category": "string (single best fit, e.g. Sports, News, Advertisement, Film/TV clip, Music video, Gaming, Documentary, Tutorial, Vlog, Comedy, Crime/Thriller, Surveillance/CCTV, Nature/Wildlife, Other)",
+    "tags": ["string (other applicable categories/genres)"],
+    "maturity_rating": "G | PG | PG-13 | R | NC-17 | unrated",
+    "sensitive_content": ["string (e.g. violence, nudity/sexual, substances, graphic, none)"],
+    "confidence": "high | medium | low",
+    "rationale": "string (what visual/audio evidence led to this classification)"
   },
   "scenes": [
     {
@@ -160,6 +186,17 @@ Do not add keys that are not listed. Return JSON only.
       { "timestamp": "MM:SS", "type": "music | sfx | silence | applause | laughter | other", "description": "string" }
     ],
     "background_music": { "present": false, "description": "string" }
+  },
+  "audio_video_alignment": {
+    "match": "match | partial | mismatch | indeterminate",
+    "score": 0.0,
+    "expected_audio": "string (audio you'd expect given the visuals, e.g. crowd noise + commentary for a football match)",
+    "observed_audio": "string (what the audio actually is, e.g. scripted dialogue + dramatic score)",
+    "assessment": "string (does the audio fit the video? why or why not)",
+    "mismatches": [
+      { "timestamp": "MM:SS", "visual": "string", "audio": "string", "issue": "string (why they don't match)", "severity": "low | medium | high" }
+    ],
+    "confidence": "high | medium | low"
   },
   "key_moments": [
     { "timestamp": "MM:SS", "title": "string", "why_it_matters": "string", "importance": "high | medium | low" }
