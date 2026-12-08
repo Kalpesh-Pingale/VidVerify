@@ -7,10 +7,25 @@ QA/validation pass (technical quality, content flags, pass/fail checks). You can
 then **ask free-form questions** about the video(s) — including comparisons
 across multiple videos.
 
+**Key features:**
+- **Full video analysis** — scenes, objects, OCR, people, logos, speech
+  transcript, key moments and sentiment, all anchored to clickable timestamps.
+- **Video category** — classifies each video (Sports, News, Film, Crime, …) with
+  a maturity rating and sensitive-content flags (violence, nudity, …).
+- **Audio↔video relevance check** — verifies the audio actually fits the visuals
+  (e.g. commentary for a match vs. mismatched/overdubbed audio), flagging
+  timestamped mismatches — useful for spotting edited or misleading content.
+- **QA / validation** — technical-quality and pass/fail checks.
+- **Interactive Q&A** across one or more analyzed videos.
+- **Model picker + PDF export** — choose the Gemini model per request, and
+  download a clean PDF report of the results for future reference.
+
 Powered by **Google Gemini** (native video + audio understanding) with a
-**FastAPI** backend and a single self-contained HTML page. You **pick the Gemini
-model from a dropdown** right on the page — the easiest fix when a model is busy
-or overloaded: just choose another and re-run, no restart needed.
+**FastAPI** backend and a single self-contained HTML page. The analysis prompt
+([`Prompt.md`](Prompt.md)) is written with the **RICE POT** framework and hardened
+anti-hallucination rules so the model reports only what it can actually see/hear.
+You **pick the Gemini model from a dropdown** right on the page, and can
+**download the results as a PDF**.
 
 ```
 VidVerify/
@@ -24,7 +39,7 @@ VidVerify/
     ├── main.py               # FastAPI app: /api/analyze, /api/ask, /api/models, serves the UI
     ├── analyzer.py           # Gemini Files API upload + structured analysis; model list
     └── static/
-        └── index.html        # Upload UI, model picker, results, clickable timestamps, Q&A
+        └── index.html        # Upload UI, model picker, category/audio-relevance, PDF export, Q&A
 ```
 
 ## Setup
@@ -86,6 +101,14 @@ Open **http://localhost:8000** → choose videos → pick a **model** (optional)
 4. Clicking any **timestamp** seeks the in-browser video player to that moment.
 5. **Q&A** re-uses the already-uploaded file(s) (no re-upload) so follow-up
    questions are fast; select multiple videos to compare them.
+6. **Download PDF** turns the on-screen results into a clean, print-friendly
+   report (done in the browser — no server round-trip).
+
+The backend is also hardened for real-world use: it recovers from malformed/
+truncated JSON the model can emit under load, **self-heals** by re-asking for
+valid JSON, distinguishes a **rate-limit/quota (429)** error from genuine model
+**overload** (and tells you which), and relaxes safety filters so sensitive
+content can be *described and flagged* rather than refused.
 
 ## Customizing
 
@@ -101,6 +124,11 @@ Open **http://localhost:8000** → choose videos → pick a **model** (optional)
   (`AVAILABLE_MODELS`) — the server exposes it at `GET /api/models`. Note:
   `gemini-2.5-*` is retired for new API keys.
 - **Upload limit** — set `MAX_UPLOAD_MB` in `.env` (default 500).
+- **Safety filters** — `GEMINI_SAFETY_THRESHOLD` (default `BLOCK_NONE`) lets this
+  analysis tool describe/flag sensitive content instead of refusing it. Set a
+  stricter value (e.g. `BLOCK_ONLY_HIGH`) if you prefer.
+- **Output cap** — `GEMINI_MAX_OUTPUT_TOKENS` is optional; raise it only if long
+  videos produce truncated JSON (leave unset to use the model's default).
 
 ## Deploy (public URL)
 
@@ -119,6 +147,22 @@ blueprint is included for [Render](https://render.com):
 > suitable for the backend: serverless caps the request body at ~4.5 MB (breaks
 > video uploads), has short execution timeouts, and loses the in-memory video
 > registry between calls.
+
+## Free-tier quota & video length
+
+Video is **very token-heavy** (a video counts as many tokens per second), so the
+**free** Gemini tier's per-minute / per-day limits are easy to exhaust — a long
+clip can trip a `429` (rate-limit/quota) error in a single request. The app now
+reports this clearly and distinguishes it from a model being overloaded.
+
+- **For a quick/free POC: use short clips (~15–30 seconds).** This stays under the
+  free limits at full quality and is the fastest way to see the pipeline work.
+  (Tested working on a ~30s, ~12 MB movie clip.)
+- **For full-length videos:** enable **billing** on your key at
+  [aistudio.google.com](https://aistudio.google.com/) (pay-as-you-go; Flash models
+  cost cents) or use **Vertex AI** — both raise the limits well beyond the free tier.
+- `429` quota errors are **per project/API key**, so switching models in the
+  dropdown will **not** help; wait, shorten the video, or raise your limits.
 
 ## Notes & limits
 
