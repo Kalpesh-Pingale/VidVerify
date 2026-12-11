@@ -2,8 +2,9 @@
 
 Upload one or more videos and get an AI-generated, timestamp-anchored analysis:
 scenes & scene changes, objects, on-screen text (OCR), people, logos/brands,
-speech transcript, non-speech audio, key moments, sentiment over time, and a
-QA/validation pass (technical quality, content flags, pass/fail checks). You can
+speech transcript, non-speech audio, abusive/offensive language, key moments,
+sentiment over time, and a QA/validation pass (technical quality, content flags,
+pass/fail checks). You can
 then **ask free-form questions** about the video(s) — including comparisons
 across multiple videos.
 
@@ -15,7 +16,11 @@ across multiple videos.
 - **Audio↔video relevance check** — verifies the audio actually fits the visuals
   (e.g. commentary for a match vs. mismatched/overdubbed audio), flagging
   timestamped mismatches — useful for spotting edited or misleading content.
-- **QA / validation** — technical-quality and pass/fail checks.
+- **Abusive / offensive language detection** — scans both the speech and the
+  on-screen text for profanity, slurs, hate speech, threats and insults, flagging
+  each with a verbatim quote, category, target, severity and timestamp.
+- **QA / validation** — technical-quality and pass/fail checks (including a
+  `no_abusive_language` check).
 - **Interactive Q&A** across one or more analyzed videos.
 - **Model picker + PDF export** — choose the Gemini model per request, and
   download a clean PDF report of the results for future reference.
@@ -80,10 +85,30 @@ Get a free Gemini API key at https://aistudio.google.com/apikey and put it in
 
 ## Run
 
-```bash
+**Activate the virtual environment first, in the same terminal** — otherwise the
+system Python runs instead of the venv and you get
+`ImportError: cannot import name 'genai' from 'google'`.
+
+**Windows — PowerShell** (run from the project root, `VidVerify\`):
+```powershell
+.\.venv\Scripts\Activate.ps1        # your prompt should now show (.venv)
 cd backend
 uvicorn main:app --reload --port 8000
 ```
+> Blocked with "running scripts is disabled on this system"? Allow it for this
+> session: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`
+
+**macOS / Linux:**
+```bash
+source .venv/bin/activate
+cd backend
+uvicorn main:app --reload --port 8000
+```
+
+> Don't want to activate? Call the venv's interpreter directly from `backend/`:
+> `..\.venv\Scripts\python.exe -m uvicorn main:app --reload --port 8000`
+> (Windows) / `../.venv/bin/python -m uvicorn main:app --reload --port 8000`
+> (macOS/Linux).
 
 Open **http://localhost:8000** → choose videos → pick a **model** (optional) →
 **Analyze** → explore the results → ask questions.

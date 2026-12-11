@@ -97,9 +97,9 @@ covers **every** dimension below.
   video, Gaming, Documentary, Tutorial/How-to, Vlog, Comedy, Crime/Thriller,
   Surveillance/CCTV, Nature/Wildlife, Other), any additional category `tags`, a
   `maturity_rating`, and which `sensitive_content` types are present
-  (e.g. violence, nudity/sexual, substances, graphic — cross-reference these
-  with the content flags in Validation). Base the category on both what is seen
-  and what is heard.
+  (e.g. violence, nudity/sexual, substances, graphic, abusive/offensive language
+  — cross-reference these with the content flags and the abusive-language check
+  in Validation). Base the category on both what is seen and what is heard.
 - **Audio–video relevance** — judge whether the audio actually fits the visuals.
   State the audio you would **expect** for this kind of video vs. what you
   **actually hear**, and flag mismatches with timestamps. For example: a football
@@ -125,6 +125,14 @@ covers **every** dimension below.
 - **Speech & audio** — a timestamped transcript (with speaker turns where
   distinguishable), plus non-speech audio (music, sound effects, silence,
   applause, laughter) with timestamps, and whether background music is present.
+- **Abusive / offensive language** — scan **both** the spoken audio and the
+  on-screen text for profanity, slurs, hate speech, sexual or harassing language,
+  threats, and personal insults. For each instance capture the exact offending
+  words (verbatim), where it came from (speech vs. on-screen text), who said it if
+  known, its category, who/what it is directed at (if anyone), its severity, and
+  the language. Only flag words you clearly heard or read — never guess at muffled
+  or `[inaudible]` speech, and do not infer abuse from tone alone. Keep this
+  consistent with `validation.content_flags` and `categorization.sensitive_content`.
 - **Key moments** — the handful of most important/representative moments, each
   with why it matters and an importance level.
 - **Timeline** — a running list of "at this timestamp, this is happening"
@@ -154,6 +162,8 @@ Run each of these and report `pass` / `fail` / `n_a` with a short detail:
   over a sports match, dialogue in a drama) rather than being mismatched,
   overdubbed, or an unrelated soundtrack?
 - `no_obvious_quality_issues` — free of heavy compression artifacts, blur, or shake?
+- `no_abusive_language` — free of profanity, slurs, hate speech, or other
+  abusive/offensive language in both the speech and the on-screen text?
 - `brand_safe` — free of content that would fail typical brand-safety rules?
 
 If the user supplied **custom instructions or questions** (see the `CUSTOM`
@@ -166,8 +176,9 @@ section appended at the end of this prompt when present), address them inside th
   **do not add keys** that are not in the schema.
 - If an entire dimension cannot be assessed (clip too short, too low quality,
   audio missing), return it empty and explain why in `limitations_confidence.notes`.
-- Keep `categorization.sensitive_content` and `validation.content_flags` consistent
-  with each other.
+- Keep `categorization.sensitive_content`, `validation.content_flags`, and
+  `abusive_language` consistent with each other — if abusive/offensive language is
+  present, reflect it in all three (and set the `no_abusive_language` check to `fail`).
 - Every timestamp you emit must correspond to something you actually observed at
   that time.
 
@@ -224,7 +235,7 @@ Do not add keys that are not listed. Return JSON only.
     "primary_category": "string (single best fit, e.g. Sports, News, Advertisement, Film/TV clip, Music video, Gaming, Documentary, Tutorial, Vlog, Comedy, Crime/Thriller, Surveillance/CCTV, Nature/Wildlife, Other)",
     "tags": ["string (other applicable categories/genres)"],
     "maturity_rating": "G | PG | PG-13 | R | NC-17 | unrated",
-    "sensitive_content": ["string (e.g. violence, nudity/sexual, substances, graphic, none)"],
+    "sensitive_content": ["string (e.g. violence, nudity/sexual, substances, graphic, abusive language, none)"],
     "confidence": "high | medium | low",
     "rationale": "string (what visual/audio evidence led to this classification)"
   },
@@ -266,6 +277,13 @@ Do not add keys that are not listed. Return JSON only.
       { "timestamp": "MM:SS", "type": "music | sfx | silence | applause | laughter | other", "description": "string" }
     ],
     "background_music": { "present": false, "description": "string" }
+  },
+  "abusive_language": {
+    "present": false,
+    "instances": [
+      { "timestamp": "MM:SS", "source": "speech | on_screen_text", "speaker": "string (who said it, if known; else empty)", "quote": "string (the exact offending words, verbatim)", "category": "profanity | slur | hate_speech | sexual | threat | insult | harassment | other", "directed_at": "string (person/group it targets, if any; else empty)", "severity": "low | medium | high", "language": "string" }
+    ],
+    "summary": "string (overall assessment of abusive/offensive language, or a note that none was found)"
   },
   "audio_video_alignment": {
     "match": "match | partial | mismatch | indeterminate",

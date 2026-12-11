@@ -377,13 +377,19 @@ function renderVideoCard(vid, filename, a, url) {
   const cat = a.categorization || {};
   const player = url ? `<video data-vid="${vid}" src="${url}" controls preload="metadata"></video>` : "";
 
+  // Abusive / offensive language (defined early so it can surface in the category row)
+  const abl = a.abusive_language || {};
+  const ablRows = arr(abl.instances);
+  const abusivePresent = abl.present === true || ablRows.length > 0;
+
   const sensitive = arr(cat.sensitive_content).filter(s => s && String(s).toLowerCase() !== "none");
-  const catRow = (cat.primary_category || arr(cat.tags).length || cat.maturity_rating || sensitive.length) ? `
+  const catRow = (cat.primary_category || arr(cat.tags).length || cat.maturity_rating || sensitive.length || abusivePresent) ? `
     <div style="margin-bottom:8px;">
       ${cat.primary_category ? `<span class="chip chip-cat">🏷 ${esc(cat.primary_category)}</span>` : ""}
       ${arr(cat.tags).map(t => `<span class="chip">${esc(t)}</span>`).join("")}
       ${cat.maturity_rating ? `<span class="chip">🔞 ${esc(cat.maturity_rating)}</span>` : ""}
       ${sensitive.map(s => `<span class="chip chip-warn">⚠ ${esc(s)}</span>`).join("")}
+      ${abusivePresent ? `<span class="chip chip-warn">🤬 abusive language</span>` : ""}
     </div>` : "";
 
   const overview = `
@@ -457,6 +463,14 @@ function renderVideoCard(vid, filename, a, url) {
   const music = sa.background_music ? `<p class="mut">Background music: ${sa.background_music.present?"yes":"no"}${sa.background_music.description?` — ${esc(sa.background_music.description)}`:""}</p>`:"";
   const speech = (transcript || nonspeech || music) ? (transcript + nonspeech + music) : "";
 
+  // Abusive / offensive language
+  const abusiveTable = ablRows.length ? `<table>
+    <thead><tr><th>Time</th><th>Source</th><th>Quote</th><th>Category</th><th>Directed at</th><th>Severity</th><th>Lang</th></tr></thead><tbody>
+    ${ablRows.map(x=>`<tr><td>${tsLink(x.timestamp,vid)}</td><td>${esc(x.source||"")}</td><td>“${esc(x.quote)}”${x.speaker?` <span class="mut">— ${esc(x.speaker)}</span>`:""}</td><td>${esc(x.category||"")}</td><td>${esc(x.directed_at||"")}</td><td class="sev-${esc(String(x.severity||'').toLowerCase())}">${esc(x.severity||"")}</td><td>${esc(x.language||"")}</td></tr>`).join("")}
+    </tbody></table>` : "";
+  const abusive = (abusiveTable || abl.summary) ?
+    (abusiveTable + (abl.summary ? `<p class="mut" style="margin-top:8px;">${esc(abl.summary)}</p>` : "")) : "";
+
   // Audio ↔ video relevance
   const ava = a.audio_video_alignment || {};
   const avaMismatches = arr(ava.mismatches).length ? `<p class="mut" style="margin-top:10px;">Mismatches:</p><table>
@@ -511,6 +525,7 @@ function renderVideoCard(vid, filename, a, url) {
       ${section("On-screen text (OCR)", arr(a.on_screen_text).length, ocr)}
       ${section("Logos & brands", arr(a.logos_brands).length, logos)}
       ${section("Speech & audio", arr(sa.transcript).length, speech)}
+      ${section("Abusive / offensive language", ablRows.length || null, abusive)}
       ${section("Audio ↔ video relevance", arr(ava.mismatches).length || null, ava_inner)}
       ${section("Sentiment over time", arr(a.sentiment_timeline).length, st)}
       ${section("Validation & QA", arr(val.checks).length, validation)}
