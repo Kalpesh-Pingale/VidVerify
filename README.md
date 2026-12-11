@@ -25,6 +25,10 @@ across multiple videos.
 - **Model picker + PDF export** — choose the Gemini model per request, and
   download a clean PDF report of the results for future reference.
 
+> 📖 See **[FEATURES.md](FEATURES.md)** for detailed descriptions and examples of
+> every feature, and **[ROADMAP.md](ROADMAP.md)** for what's implemented today and
+> what's planned next.
+
 Powered by **Google Gemini** (native video + audio understanding) with a
 **FastAPI** backend and a single self-contained HTML page. The analysis prompt
 ([`Prompt.md`](Prompt.md)) is written with the **RICE POT** framework and hardened
