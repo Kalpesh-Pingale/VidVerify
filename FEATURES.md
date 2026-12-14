@@ -75,13 +75,46 @@ Choose the Gemini model per request from a dropdown (switch if one is
 overloaded), and download a clean, print-friendly PDF of the results.
 
 ### 9. Overall scorecard / grade
-A **deterministic** 0–100 score and a verdict (Pass / Pass with warnings / Needs
-review / Fail) shown at the top of each report, derived from the structured
-results — content flags, abusive language, PII, audio↔video mismatches and
-technical issues — so it is reproducible and fully explainable (no AI guesswork).
-> **Example:** Good quality but one profanity hit and a late logo → **82/100,
-> "Pass with warnings,"** listing each deduction with its timestamp, behind a
-> green/amber/red badge so the go/no-go is obvious at a glance.
+A **deterministic** 0–100 score and a verdict shown at the top of each report,
+derived entirely from the structured results — so it is reproducible and fully
+explainable (no AI guesswork). It is computed in the browser and never calls the
+model.
+
+**How the score is calculated.** Every report starts at **100**. Points are
+deducted for each issue found, weighted by severity, and the total is clamped to
+the 0–100 range:
+
+| Signal | high | medium | low |
+|---|---|---|---|
+| Content flags (violence, weapons, nudity, …) | −15 | −8 | −3 |
+| Abusive / offensive language | −15 | −8 | −3 |
+| PII / sensitive-info exposure | −15 | −8 | −3 |
+| Audio ↔ video mismatch | −10 | −5 | −2 |
+| Technical-quality issue (freeze, black frame, blur, …) | −5 | −5 | −5 |
+
+An extra **−10** applies when `audio_video_alignment.match` is `mismatch`.
+
+**Verdict bands:** ≥ 90 **Pass** · 70–89 **Pass with warnings** · 50–69 **Needs
+review** · < 50 **Fail**.
+
+**De-duplication.** The same item logged twice is penalised only once — e.g. a
+profanity captured in both the spoken audio and the burned-in subtitle, or an
+abusive-language item that is also mirrored into `content_flags`.
+
+**Floor at 0.** Deductions can exceed 100; the score never drops below 0, so any
+catastrophic video reads as `0 / 100 — Fail`.
+
+> **Worked example — a clean-ish film clip ("Fury"): 89 / 100.**
+> One medium audio↔video mismatch (a modern music remix laid over the WWII scene,
+> −5) + two low-severity profanities ("goddamn", "bullshit", −3 each) = **−11** →
+> **89, "Pass with warnings."** Each profanity appears in both speech and
+> subtitle, but de-dup counts it once.
+>
+> **Worked example — a violent heist scene ("American Heist"): 0 / 100.**
+> weapons (high, −15) + execution violence (high, −15) + three high-severity
+> abusive lines (−15 each = −45) + property destruction (medium, −8) + seven more
+> medium profanities (−8 each = −56) + a visible licence plate (low PII, −3)
+> = **−142**, clamped to **0, "Fail."**
 
 ### 10. PII / sensitive-info exposure
 Scans the frames (on-screen text, visible documents, shown screens) and the

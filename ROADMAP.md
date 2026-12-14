@@ -29,8 +29,9 @@ See [FEATURES.md](FEATURES.md) for full descriptions and examples of each featur
   (Pass / Pass with warnings / Needs review / Fail) at the top of each report,
   computed in the frontend from content flags, abusive language, PII,
   audio↔video mismatches and technical issues. Reproducible and fully
-  explainable; abusive-language content flags are de-duplicated so they are not
-  counted twice.
+  explainable; duplicate signals are de-duplicated — both abusive-language
+  content flags and the same profanity mirrored in speech + subtitle — so
+  nothing is counted twice.
 - **PII / sensitive-info exposure** — new `pii_exposure` schema block + analysis
   instruction + `no_pii_exposure` QA check, rendered as a table with a header
   warning chip. *Reliability caveat: flags for human review; may miss fast or

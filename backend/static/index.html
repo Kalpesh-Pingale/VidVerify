@@ -62,7 +62,10 @@
   @keyframes spin { to { transform: rotate(360deg); } }
 
   /* scorecard */
-  .scorecard { display:flex; gap:16px; align-items:flex-start; padding:14px 16px; border-radius:10px; margin-bottom:16px; border:1px solid var(--border); background: var(--panel-2); }
+  .sc-wrap { margin-bottom:16px; }
+  .sc-head { font-weight:600; font-size:15px; margin:0 0 8px; display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; }
+  .sc-help { font-weight:400; font-size:12.5px; color: var(--muted); }
+  .scorecard { display:flex; gap:16px; align-items:flex-start; padding:14px 16px; border-radius:10px; border:1px solid var(--border); background: var(--panel-2); }
   .scorecard .sc-score { font-size:34px; font-weight:800; line-height:1; min-width:104px; text-align:center; padding:12px 8px; border-radius:10px; font-variant-numeric: tabular-nums; }
   .scorecard .sc-score span { font-size:14px; font-weight:600; opacity:.7; }
   .scorecard .sc-body { flex:1; min-width:200px; }
@@ -154,6 +157,8 @@
     th { color: #333; }
     tr, .scene { break-inside: avoid; }
     .scene { background: #fafafa; border-color: #ddd; }
+    .sc-wrap { break-inside: avoid; }
+    .sc-help { color: #555; }
     .scorecard { background: #fafafa; border-color: #ddd; break-inside: avoid; }
     .mut { color: #555; }
     .ts { color: #111; text-decoration: none; }
@@ -167,7 +172,7 @@
 <body>
 <header>
   <h1>🎬 Video Analysis &amp; Validation</h1>
-  <p>Upload one or more videos. The AI identifies scenes, objects, on-screen text, people, logos, speech, key moments, sentiment and runs QA checks — then you can ask it questions.</p>
+  <p>Upload one or more videos. The AI identifies scenes, objects, on-screen text, people, logos, speech, key moments and sentiment; flags abusive language and exposed PII; runs QA checks; and grades each video with an overall validation scorecard — then you can ask it questions.</p>
 </header>
 
 <div class="wrap">
@@ -395,32 +400,44 @@ function computeScorecard(a) {
   const avaSev = { high: 10, medium: 5, low: 2 };      // weights for audio↔video mismatches
   const reasons = [];
   let score = 100;
-  const ded = (pts, label) => { if (pts > 0) { score -= pts; reasons.push({ pts, label }); } };
+  // Dedupe deductions by a per-category key so the SAME item logged twice — e.g. one
+  // profanity captured in both the speech and the burned-in subtitle — is only penalised once.
+  const seen = new Set();
+  const ded = (pts, label, key) => {
+    if (pts <= 0) return;
+    if (key) { if (seen.has(key)) return; seen.add(key); }
+    score -= pts; reasons.push({ pts, label });
+  };
   const sv = v => String(v || "").toLowerCase();
 
   // Content flags — exclude ones that duplicate the abusive-language signal (counted below).
   arr((a.validation || {}).content_flags)
     .filter(f => !/abus|profan|slur|hate|offensive|language/i.test(String(f.category || "")))
     .forEach(f => ded(sev[sv(f.severity)] || 5,
-      `${f.category || "content flag"}${f.timestamp ? ` @ ${f.timestamp}` : ""} (${sv(f.severity) || "?"})`));
+      `${f.category || "content flag"}${f.timestamp ? ` @ ${f.timestamp}` : ""} (${sv(f.severity) || "?"})`,
+      `cf|${f.timestamp || ""}|${sv(f.category)}|${sv(f.severity)}`));
 
-  // Abusive / offensive language
+  // Abusive / offensive language — collapse the same utterance mirrored across speech + subtitle.
   arr((a.abusive_language || {}).instances).forEach(x => ded(sev[sv(x.severity)] || 8,
-    `abusive language${x.timestamp ? ` @ ${x.timestamp}` : ""} (${sv(x.severity) || "?"})`));
+    `abusive language${x.timestamp ? ` @ ${x.timestamp}` : ""} (${sv(x.severity) || "?"})`,
+    `abl|${x.timestamp || ""}|${sv(x.category)}|${sv(x.severity)}`));
 
   // PII / sensitive-info exposure
   arr((a.pii_exposure || {}).instances).forEach(x => ded(sev[sv(x.severity)] || 8,
-    `PII: ${x.type || "exposure"}${x.timestamp ? ` @ ${x.timestamp}` : ""} (${sv(x.severity) || "?"})`));
+    `PII: ${x.type || "exposure"}${x.timestamp ? ` @ ${x.timestamp}` : ""} (${sv(x.severity) || "?"})`,
+    `pii|${x.timestamp || ""}|${sv(x.type)}|${sv(x.severity)}`));
 
   // Audio ↔ video mismatch
   const ava = a.audio_video_alignment || {};
   arr(ava.mismatches).forEach(m => ded(avaSev[sv(m.severity)] || 5,
-    `audio/video mismatch${m.timestamp ? ` @ ${m.timestamp}` : ""} (${sv(m.severity) || "?"})`));
-  if (sv(ava.match) === "mismatch") ded(10, "audio does not match the video");
+    `audio/video mismatch${m.timestamp ? ` @ ${m.timestamp}` : ""} (${sv(m.severity) || "?"})`,
+    `ava|${m.timestamp || ""}|${sv(m.severity)}`));
+  if (sv(ava.match) === "mismatch") ded(10, "audio does not match the video", "ava-match");
 
   // Technical quality issues
   arr(((a.validation || {}).technical_quality || {}).issues).forEach(i => ded(5,
-    `quality issue: ${i.type || "issue"}${i.timestamp ? ` @ ${i.timestamp}` : ""}`));
+    `quality issue: ${i.type || "issue"}${i.timestamp ? ` @ ${i.timestamp}` : ""}`,
+    `tq|${i.timestamp || ""}|${sv(i.type)}`));
 
   score = Math.max(0, Math.min(100, Math.round(score)));
   let verdict, cls;
@@ -440,9 +457,14 @@ function renderScorecard(a) {
         `<li><span class="sc-ded">−${r.pts}</span> ${esc(r.label)}</li>`).join("")}${
         sc.reasons.length > 6 ? `<li class="mut">…and ${sc.reasons.length - 6} more</li>` : ""}</ul>`
     : `<p class="mut" style="margin:4px 0 0;">No issues detected across quality, content, language and PII checks.</p>`;
-  return `<div class="scorecard sc-${sc.cls}">
-      <div class="sc-score">${sc.score}<span>/100</span></div>
-      <div class="sc-body"><div class="sc-verdict">${esc(sc.verdict)}</div>${body}</div>
+  return `<div class="sc-wrap">
+      <div class="sc-head">🛡️ Validation scorecard
+        <span class="sc-help">Starts at 100; points are deducted for each issue found — higher is cleaner (see FEATURES.md for the full breakdown).</span>
+      </div>
+      <div class="scorecard sc-${sc.cls}">
+        <div class="sc-score">${sc.score}<span>/100</span></div>
+        <div class="sc-body"><div class="sc-verdict">${esc(sc.verdict)}</div>${body}</div>
+      </div>
     </div>`;
 }
 
