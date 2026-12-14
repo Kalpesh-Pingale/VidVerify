@@ -74,6 +74,25 @@ brand rules); answers come back in a `custom_findings` section.
 Choose the Gemini model per request from a dropdown (switch if one is
 overloaded), and download a clean, print-friendly PDF of the results.
 
+### 9. Overall scorecard / grade
+A **deterministic** 0–100 score and a verdict (Pass / Pass with warnings / Needs
+review / Fail) shown at the top of each report, derived from the structured
+results — content flags, abusive language, PII, audio↔video mismatches and
+technical issues — so it is reproducible and fully explainable (no AI guesswork).
+> **Example:** Good quality but one profanity hit and a late logo → **82/100,
+> "Pass with warnings,"** listing each deduction with its timestamp, behind a
+> green/amber/red badge so the go/no-go is obvious at a glance.
+
+### 10. PII / sensitive-info exposure
+Scans the frames (on-screen text, visible documents, shown screens) and the
+speech for personal/sensitive data a publisher would normally redact.
+> **Example:** A car vlog. At `00:14` the dashcam catches another car's plate;
+> at `00:32` a laptop screen shows a Gmail inbox; at `01:05` a phone number is
+> read aloud. → Each is flagged with timestamp, type (plate / email / phone /
+> face / document / credential / private screen), the readable value (highly
+> sensitive values partly masked), severity, and a redaction recommendation.
+> Mirrored by the `no_pii_exposure` QA check.
+
 ### Reliability & safety design
 Hardened prompt (**RICE POT**) with anti-hallucination rules ("observe, never
 invent"), robust JSON parsing with **self-heal** retries on malformed output, a
@@ -88,30 +107,13 @@ than refused.
 These are proposed and **not built yet**. See [ROADMAP.md](ROADMAP.md) for
 phasing, effort and risks.
 
-### A. Overall scorecard / grade
-Rolls all existing checks into a single verdict + 0–100 score at the top of the
-report.
-> **Example:** Good quality but one profanity hit and the logo appears late →
-> **82/100, "Pass with warnings."** Reasons: "−10 abusive language @ 00:45; −5
-> logo first seen @ 01:10 (brief wanted ≤5s); −3 audio clipping @ 00:20." A
-> green/amber/red badge up top.
-
-### B. PII / sensitive-info exposure
-Scans frames (OCR + faces) and speech for personal/sensitive data that shouldn't
-be public.
-> **Example:** A car vlog. At `00:14` the dashcam catches another car's plate
-> "MH12 AB 1234"; at `00:32` a laptop screen shows a Gmail inbox with the
-> person's email; at `01:05` they read a phone number aloud. → Each is flagged
-> with timestamp, type (plate / email / phone / face / document / on-screen
-> password) and a "redaction recommended" note.
-
-### C. Platform-readiness check (social platforms)
+### A. Platform-readiness check (social platforms)
 Validates the video's specs against a chosen platform preset.
 > **Example:** A 1920×1080 (16:9), 3-minute clip against **Instagram Reels** →
 > FAIL aspect ratio (wants 9:16 vertical), FAIL duration (max 90s), PASS
 > resolution. Against **YouTube** → all PASS.
 
-### D. Device playback compatibility (via `ffprobe` — deterministic, no AI guessing)
+### B. Device playback compatibility (via `ffprobe` — deterministic, no AI guessing)
 Reads the real container / codec / encoding metadata with **ffprobe** and
 compares it against per-device support tables (Android & iOS phones, tablets,
 Roku, Windows & Mac laptops, smart TVs).
@@ -124,13 +126,13 @@ Roku, Windows & Mac laptops, smart TVs).
 > ⚠️ This is **not** an AI feature — Gemini cannot read codecs and would
 > hallucinate a guess. The compatibility verdict is pure metadata + rules.
 
-### E. Caption / subtitle accuracy
+### C. Caption / subtitle accuracy
 Compares on-screen (burned-in) captions to what's actually spoken.
 > **Example:** Subtitle reads "Let's get started" @ `00:03` but the speaker says
 > "Let's get it started" → mismatch. Speaker talks `00:10–00:20` with no captions
 > → "missing captions." Captions lag the audio ~1s → sync issue.
 
-### F. Accessibility audit
+### D. Accessibility audit
 Checks accessibility signals and harm risks.
 > **Example:** Light-grey text on white @ `00:08` → "low contrast, hard to read."
 > No captions anywhere → "spoken content has no captions."

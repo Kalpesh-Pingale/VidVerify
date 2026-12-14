@@ -7,7 +7,7 @@ See [FEATURES.md](FEATURES.md) for full descriptions and examples of each featur
 
 ---
 
-## ✅ Phase 1 — Implemented & working (as of 2026-12-11)
+## ✅ Phase 1 — Implemented (2026-12-06)
 
 - Full timestamp-anchored analysis: scenes, objects, OCR, people, logos/brands,
   speech transcript, non-speech audio, key moments, timeline, sentiment-over-time.
@@ -23,35 +23,41 @@ See [FEATURES.md](FEATURES.md) for full descriptions and examples of each featur
 
 ---
 
+## ✅ Phase 2 — Scorecard + PII  (implemented 2026-12-11)
+
+- **Overall scorecard / grade** — a **deterministic** 0–100 score + verdict
+  (Pass / Pass with warnings / Needs review / Fail) at the top of each report,
+  computed in the frontend from content flags, abusive language, PII,
+  audio↔video mismatches and technical issues. Reproducible and fully
+  explainable; abusive-language content flags are de-duplicated so they are not
+  counted twice.
+- **PII / sensitive-info exposure** — new `pii_exposure` schema block + analysis
+  instruction + `no_pii_exposure` QA check, rendered as a table with a header
+  warning chip. *Reliability caveat: flags for human review; may miss fast or
+  blurred items — not exhaustive.*
+
 ## 🧭 Planned work
 
-**Architecture note — two engines.** The new features split across two engines
-that we keep separate and then merge into one report:
+**Architecture note — two engines.** The remaining features split across two
+engines that we keep separate and then merge into one report:
 
-- **AI engine (Gemini):** things it can *see / hear* — scorecard, PII, caption
-  accuracy, contrast / missing-captions.
+- **AI engine (Gemini):** things it can *see / hear* — caption accuracy and the
+  contrast / missing-captions parts of the accessibility audit.
 - **Deterministic engine (ffprobe):** file *facts* — platform specs and device
-  compatibility.
+  compatibility. (The already-shipped scorecard is also deterministic — computed
+  from the structured results, not the model.)
 
 The clean pattern: run `ffprobe` → feed the facts into the prompt as context (so
 Gemini can *explain* them in plain language) → render the deterministic verdicts
-directly → the **scorecard aggregates both engines** into one grade.
-
-### Phase 2 — Quick wins (pure prompt / schema / UI, no new dependencies)
-- **A. Overall scorecard / grade** — aggregate the existing checks into one
-  verdict + 0–100 score + badge. *Lowest effort, highest perceived value; derived
-  entirely from data the app already produces.*
-- **B. PII / sensitive-info exposure** — new schema block + prompt rule + UI
-  table. *Low effort. Reliability caveat: flags for human review; may miss fast or
-  blurred items — never treat as exhaustive.*
+directly.
 
 ### Phase 3 — ffprobe deterministic engine
 - **Video metadata extraction** — run `ffprobe` on the already-saved temp upload;
   parse container, video codec + profile/level, resolution, fps, bit depth,
   color space, audio codec, channels, bitrate.
-- **C. Platform-readiness (social)** — exact aspect / duration / resolution vs.
+- **A. Platform-readiness (social)** — exact aspect / duration / resolution vs.
   Instagram / YouTube / TikTok presets.
-- **D. Device playback compatibility** — codec/container vs. per-device support
+- **B. Device playback compatibility** — codec/container vs. per-device support
   tables (Android/iOS, tablets, Roku, Windows/Mac, smart TVs).
 - **Notes / dependencies:**
   - New **system dependency**: the `ffmpeg` / `ffprobe` binary (not a pip
@@ -64,10 +70,10 @@ directly → the **scorecard aggregates both engines** into one grade.
     explanation from the model.
 
 ### Phase 4 — Polish
-- **E. Caption / subtitle accuracy** — compare burned-in OCR captions vs. the
+- **C. Caption / subtitle accuracy** — compare burned-in OCR captions vs. the
   transcript (wording + sync + missing spans). *Sidecar `.srt` handling optional /
   later.*
-- **F. Accessibility audit** — contrast + missing-captions via prompt.
+- **D. Accessibility audit** — contrast + missing-captions via prompt.
   **Strobe/flash detection is deferred** — it needs real frame decoding
   (ffmpeg/OpenCV), not the model, or it will hallucinate.
 

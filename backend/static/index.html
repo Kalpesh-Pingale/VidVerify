@@ -61,6 +61,22 @@
   .spinner { width:16px; height:16px; border:2px solid var(--border); border-top-color: var(--accent); border-radius:50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
+  /* scorecard */
+  .scorecard { display:flex; gap:16px; align-items:flex-start; padding:14px 16px; border-radius:10px; margin-bottom:16px; border:1px solid var(--border); background: var(--panel-2); }
+  .scorecard .sc-score { font-size:34px; font-weight:800; line-height:1; min-width:104px; text-align:center; padding:12px 8px; border-radius:10px; font-variant-numeric: tabular-nums; }
+  .scorecard .sc-score span { font-size:14px; font-weight:600; opacity:.7; }
+  .scorecard .sc-body { flex:1; min-width:200px; }
+  .scorecard .sc-verdict { font-size:16px; font-weight:700; margin-bottom:4px; }
+  .sc-reasons { margin:4px 0 0; padding-left:18px; }
+  .sc-reasons li { font-size:13px; margin:2px 0; }
+  .sc-ded { color: var(--bad); font-weight:600; font-variant-numeric: tabular-nums; }
+  .sc-pass .sc-score { background: rgba(46,204,113,.15); color: var(--good); }
+  .sc-pass .sc-verdict { color: var(--good); }
+  .sc-warn .sc-score { background: rgba(241,196,15,.15); color: var(--warn); }
+  .sc-warn .sc-verdict { color: var(--warn); }
+  .sc-fail .sc-score { background: rgba(255,92,92,.15); color: var(--bad); }
+  .sc-fail .sc-verdict { color: var(--bad); }
+
   /* result */
   .vid-head { display:flex; gap:18px; flex-wrap: wrap; }
   .vid-head video { width: 360px; max-width: 100%; border-radius: 10px; background:#000; }
@@ -138,6 +154,7 @@
     th { color: #333; }
     tr, .scene { break-inside: avoid; }
     .scene { background: #fafafa; border-color: #ddd; }
+    .scorecard { background: #fafafa; border-color: #ddd; break-inside: avoid; }
     .mut { color: #555; }
     .ts { color: #111; text-decoration: none; }
     .chip { background: #eee; border-color: #bbb; color: #222; }
@@ -371,6 +388,64 @@ function section(title, count, inner) {
 }
 function arr(x) { return Array.isArray(x) ? x : []; }
 
+/* ---------- Scorecard (deterministic: derived from the analysis JSON) ---------- */
+function computeScorecard(a) {
+  a = a || {};
+  const sev = { high: 15, medium: 8, low: 3 };         // weights for content/language/PII
+  const avaSev = { high: 10, medium: 5, low: 2 };      // weights for audio↔video mismatches
+  const reasons = [];
+  let score = 100;
+  const ded = (pts, label) => { if (pts > 0) { score -= pts; reasons.push({ pts, label }); } };
+  const sv = v => String(v || "").toLowerCase();
+
+  // Content flags — exclude ones that duplicate the abusive-language signal (counted below).
+  arr((a.validation || {}).content_flags)
+    .filter(f => !/abus|profan|slur|hate|offensive|language/i.test(String(f.category || "")))
+    .forEach(f => ded(sev[sv(f.severity)] || 5,
+      `${f.category || "content flag"}${f.timestamp ? ` @ ${f.timestamp}` : ""} (${sv(f.severity) || "?"})`));
+
+  // Abusive / offensive language
+  arr((a.abusive_language || {}).instances).forEach(x => ded(sev[sv(x.severity)] || 8,
+    `abusive language${x.timestamp ? ` @ ${x.timestamp}` : ""} (${sv(x.severity) || "?"})`));
+
+  // PII / sensitive-info exposure
+  arr((a.pii_exposure || {}).instances).forEach(x => ded(sev[sv(x.severity)] || 8,
+    `PII: ${x.type || "exposure"}${x.timestamp ? ` @ ${x.timestamp}` : ""} (${sv(x.severity) || "?"})`));
+
+  // Audio ↔ video mismatch
+  const ava = a.audio_video_alignment || {};
+  arr(ava.mismatches).forEach(m => ded(avaSev[sv(m.severity)] || 5,
+    `audio/video mismatch${m.timestamp ? ` @ ${m.timestamp}` : ""} (${sv(m.severity) || "?"})`));
+  if (sv(ava.match) === "mismatch") ded(10, "audio does not match the video");
+
+  // Technical quality issues
+  arr(((a.validation || {}).technical_quality || {}).issues).forEach(i => ded(5,
+    `quality issue: ${i.type || "issue"}${i.timestamp ? ` @ ${i.timestamp}` : ""}`));
+
+  score = Math.max(0, Math.min(100, Math.round(score)));
+  let verdict, cls;
+  if (score >= 90) { verdict = "Pass"; cls = "pass"; }
+  else if (score >= 70) { verdict = "Pass with warnings"; cls = "warn"; }
+  else if (score >= 50) { verdict = "Needs review"; cls = "warn"; }
+  else { verdict = "Fail"; cls = "fail"; }
+
+  reasons.sort((x, y) => y.pts - x.pts);
+  return { score, verdict, cls, reasons };
+}
+
+function renderScorecard(a) {
+  const sc = computeScorecard(a);
+  const body = sc.reasons.length
+    ? `<ul class="sc-reasons">${sc.reasons.slice(0, 6).map(r =>
+        `<li><span class="sc-ded">−${r.pts}</span> ${esc(r.label)}</li>`).join("")}${
+        sc.reasons.length > 6 ? `<li class="mut">…and ${sc.reasons.length - 6} more</li>` : ""}</ul>`
+    : `<p class="mut" style="margin:4px 0 0;">No issues detected across quality, content, language and PII checks.</p>`;
+  return `<div class="scorecard sc-${sc.cls}">
+      <div class="sc-score">${sc.score}<span>/100</span></div>
+      <div class="sc-body"><div class="sc-verdict">${esc(sc.verdict)}</div>${body}</div>
+    </div>`;
+}
+
 function renderVideoCard(vid, filename, a, url) {
   a = a || {};
   const ov = a.video_overview || {};
@@ -382,14 +457,20 @@ function renderVideoCard(vid, filename, a, url) {
   const ablRows = arr(abl.instances);
   const abusivePresent = abl.present === true || ablRows.length > 0;
 
+  // PII / sensitive-info exposure (defined early so it can surface in the category row)
+  const pii = a.pii_exposure || {};
+  const piiRows = arr(pii.instances);
+  const piiPresent = pii.present === true || piiRows.length > 0;
+
   const sensitive = arr(cat.sensitive_content).filter(s => s && String(s).toLowerCase() !== "none");
-  const catRow = (cat.primary_category || arr(cat.tags).length || cat.maturity_rating || sensitive.length || abusivePresent) ? `
+  const catRow = (cat.primary_category || arr(cat.tags).length || cat.maturity_rating || sensitive.length || abusivePresent || piiPresent) ? `
     <div style="margin-bottom:8px;">
       ${cat.primary_category ? `<span class="chip chip-cat">🏷 ${esc(cat.primary_category)}</span>` : ""}
       ${arr(cat.tags).map(t => `<span class="chip">${esc(t)}</span>`).join("")}
       ${cat.maturity_rating ? `<span class="chip">🔞 ${esc(cat.maturity_rating)}</span>` : ""}
       ${sensitive.map(s => `<span class="chip chip-warn">⚠ ${esc(s)}</span>`).join("")}
       ${abusivePresent ? `<span class="chip chip-warn">🤬 abusive language</span>` : ""}
+      ${piiPresent ? `<span class="chip chip-warn">🔒 PII exposed</span>` : ""}
     </div>` : "";
 
   const overview = `
@@ -471,6 +552,14 @@ function renderVideoCard(vid, filename, a, url) {
   const abusive = (abusiveTable || abl.summary) ?
     (abusiveTable + (abl.summary ? `<p class="mut" style="margin-top:8px;">${esc(abl.summary)}</p>` : "")) : "";
 
+  // PII / sensitive-info exposure
+  const piiTable = piiRows.length ? `<table>
+    <thead><tr><th>Time</th><th>Type</th><th>Source</th><th>What's exposed</th><th>Value</th><th>Severity</th><th>Recommendation</th></tr></thead><tbody>
+    ${piiRows.map(x=>`<tr><td>${tsLink(x.timestamp,vid)}</td><td>${esc(x.type||"")}</td><td>${esc(x.source||"")}</td><td>${esc(x.description||"")}</td><td>${esc(x.exposed_value||"")}</td><td class="sev-${esc(String(x.severity||'').toLowerCase())}">${esc(x.severity||"")}</td><td>${esc(x.recommendation||"")}</td></tr>`).join("")}
+    </tbody></table>` : "";
+  const piiBlock = (piiTable || pii.summary) ?
+    (piiTable + (pii.summary ? `<p class="mut" style="margin-top:8px;">${esc(pii.summary)}</p>` : "")) : "";
+
   // Audio ↔ video relevance
   const ava = a.audio_video_alignment || {};
   const avaMismatches = arr(ava.mismatches).length ? `<p class="mut" style="margin-top:10px;">Mismatches:</p><table>
@@ -516,6 +605,7 @@ function renderVideoCard(vid, filename, a, url) {
   return `<div class="card">
     <div class="head">📹 ${esc(filename||"Video")} <span class="count">· ${vid}</span></div>
     <div class="body">
+      ${renderScorecard(a)}
       ${overview}
       ${section("Scenes & scene changes", arr(a.scenes).length, scenes)}
       ${section("Timeline — what happens when", arr(a.timeline).length, timeline)}
@@ -526,6 +616,7 @@ function renderVideoCard(vid, filename, a, url) {
       ${section("Logos & brands", arr(a.logos_brands).length, logos)}
       ${section("Speech & audio", arr(sa.transcript).length, speech)}
       ${section("Abusive / offensive language", ablRows.length || null, abusive)}
+      ${section("PII / sensitive-info exposure", piiRows.length || null, piiBlock)}
       ${section("Audio ↔ video relevance", arr(ava.mismatches).length || null, ava_inner)}
       ${section("Sentiment over time", arr(a.sentiment_timeline).length, st)}
       ${section("Validation & QA", arr(val.checks).length, validation)}

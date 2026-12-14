@@ -2,9 +2,9 @@
 
 Upload one or more videos and get an AI-generated, timestamp-anchored analysis:
 scenes & scene changes, objects, on-screen text (OCR), people, logos/brands,
-speech transcript, non-speech audio, abusive/offensive language, key moments,
-sentiment over time, and a QA/validation pass (technical quality, content flags,
-pass/fail checks). You can
+speech transcript, non-speech audio, abusive/offensive language, PII exposure,
+key moments, sentiment over time, and a QA/validation pass (technical quality,
+content flags, pass/fail checks) topped with an overall scorecard. You can
 then **ask free-form questions** about the video(s) — including comparisons
 across multiple videos.
 
@@ -19,8 +19,13 @@ across multiple videos.
 - **Abusive / offensive language detection** — scans both the speech and the
   on-screen text for profanity, slurs, hate speech, threats and insults, flagging
   each with a verbatim quote, category, target, severity and timestamp.
-- **QA / validation** — technical-quality and pass/fail checks (including a
-  `no_abusive_language` check).
+- **PII / sensitive-info detection** — flags exposed faces, license plates,
+  emails, phone numbers, addresses, card/ID numbers, passwords and private
+  screens, each with a severity and a redaction recommendation.
+- **Validation scorecard** — a deterministic 0–100 score and a pass / warn / fail
+  verdict at the top of each report, listing the reason behind every deduction.
+- **QA / validation** — technical-quality and pass/fail checks (including
+  `no_abusive_language` and `no_pii_exposure` checks).
 - **Interactive Q&A** across one or more analyzed videos.
 - **Model picker + PDF export** — choose the Gemini model per request, and
   download a clean PDF report of the results for future reference.

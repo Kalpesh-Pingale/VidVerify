@@ -133,6 +133,17 @@ covers **every** dimension below.
   the language. Only flag words you clearly heard or read — never guess at muffled
   or `[inaudible]` speech, and do not infer abuse from tone alone. Keep this
   consistent with `validation.content_flags` and `categorization.sensitive_content`.
+- **PII / sensitive-info exposure** — scan the frames (on-screen text, visible
+  documents, and any screen being shown) and the speech for personal or sensitive
+  information a publisher would normally redact: identifiable faces, license
+  plates, email addresses, phone numbers, home/postal addresses, credit-card or
+  bank-account numbers, government/ID numbers, passwords or other credentials, and
+  private screen contents. For each, record the timestamp, the type, where it was
+  exposed (on-screen text / document / screen / face / speech), a short
+  description, the readable value (mask all but the last few characters of highly
+  sensitive values such as card, account or ID numbers; leave empty if not clearly
+  readable), a severity, and a short redaction recommendation. Only flag what is
+  actually legible or audible — never guess at blurred text or partial numbers.
 - **Key moments** — the handful of most important/representative moments, each
   with why it matters and an importance level.
 - **Timeline** — a running list of "at this timestamp, this is happening"
@@ -164,6 +175,9 @@ Run each of these and report `pass` / `fail` / `n_a` with a short detail:
 - `no_obvious_quality_issues` — free of heavy compression artifacts, blur, or shake?
 - `no_abusive_language` — free of profanity, slurs, hate speech, or other
   abusive/offensive language in both the speech and the on-screen text?
+- `no_pii_exposure` — free of exposed personal/sensitive information (faces,
+  license plates, emails, phone numbers, addresses, card/ID numbers, passwords,
+  private screens) in the frames or speech?
 - `brand_safe` — free of content that would fail typical brand-safety rules?
 
 If the user supplied **custom instructions or questions** (see the `CUSTOM`
@@ -179,6 +193,8 @@ section appended at the end of this prompt when present), address them inside th
 - Keep `categorization.sensitive_content`, `validation.content_flags`, and
   `abusive_language` consistent with each other — if abusive/offensive language is
   present, reflect it in all three (and set the `no_abusive_language` check to `fail`).
+- If any personal/sensitive information is exposed, set `pii_exposure.present` to
+  `true` and the `no_pii_exposure` check to `fail`; otherwise keep both clear.
 - Every timestamp you emit must correspond to something you actually observed at
   that time.
 
@@ -284,6 +300,13 @@ Do not add keys that are not listed. Return JSON only.
       { "timestamp": "MM:SS", "source": "speech | on_screen_text", "speaker": "string (who said it, if known; else empty)", "quote": "string (the exact offending words, verbatim)", "category": "profanity | slur | hate_speech | sexual | threat | insult | harassment | other", "directed_at": "string (person/group it targets, if any; else empty)", "severity": "low | medium | high", "language": "string" }
     ],
     "summary": "string (overall assessment of abusive/offensive language, or a note that none was found)"
+  },
+  "pii_exposure": {
+    "present": false,
+    "instances": [
+      { "timestamp": "MM:SS", "type": "face | license_plate | email | phone_number | home_address | credit_card | bank_account | id_document | password_or_credential | private_screen | personal_name | other", "source": "on_screen_text | document | screen | face | speech | other", "description": "string (what is exposed and where)", "exposed_value": "string (readable value; mask all but the last few chars of card/account/ID/credential values; empty if not clearly readable)", "severity": "low | medium | high", "recommendation": "string (suggested action, e.g. blur / redact / mute)" }
+    ],
+    "summary": "string (overall PII assessment, or a note that none was found)"
   },
   "audio_video_alignment": {
     "match": "match | partial | mismatch | indeterminate",
