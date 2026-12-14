@@ -172,7 +172,7 @@
 <body>
 <header>
   <h1>🎬 Video Analysis &amp; Validation</h1>
-  <p>Upload one or more videos. The AI identifies scenes, objects, on-screen text, people, logos, speech, key moments and sentiment; flags abusive language and exposed PII; runs QA checks; and grades each video with an overall validation scorecard — then you can ask it questions.</p>
+  <p>Upload one or more videos. The AI identifies scenes, objects, on-screen text, people, logos, speech, key moments and sentiment; flags abusive language and exposed PII; runs QA checks plus platform &amp; device-compatibility checks; and grades each video with an overall validation scorecard — then you can ask it questions.</p>
 </header>
 
 <div class="wrap">
@@ -355,7 +355,7 @@ function renderResults(results) {
     const file = selectedFiles.find(f => f.name === r.filename);
     const url = file ? URL.createObjectURL(file) : null;
     analyzed[r.video_id] = { filename: r.filename, analysis: r.analysis, url };
-    root.insertAdjacentHTML("beforeend", renderVideoCard(r.video_id, r.filename, r.analysis, url));
+    root.insertAdjacentHTML("beforeend", renderVideoCard(r.video_id, r.filename, r.analysis, url, r.media_technical));
   });
 
   // wire timestamp seeking
@@ -459,7 +459,7 @@ function renderScorecard(a) {
     : `<p class="mut" style="margin:4px 0 0;">No issues detected across quality, content, language and PII checks.</p>`;
   return `<div class="sc-wrap">
       <div class="sc-head">🛡️ Validation scorecard
-        <span class="sc-help">Starts at 100; points are deducted for each issue found — higher is cleaner (see FEATURES.md for the full breakdown).</span>
+        <span class="sc-help">Starts at 100; points are deducted for each issue found — higher is cleaner.</span>
       </div>
       <div class="scorecard sc-${sc.cls}">
         <div class="sc-score">${sc.score}<span>/100</span></div>
@@ -468,7 +468,46 @@ function renderScorecard(a) {
     </div>`;
 }
 
-function renderVideoCard(vid, filename, a, url) {
+/* ---------- Platform & device compatibility (deterministic: from ffprobe) ---------- */
+function techBadge(v) {
+  const cls = { pass:"s-positive", supported:"s-positive", warn:"s-mixed", likely:"s-mixed",
+                fail:"s-negative", unsupported:"s-negative" }[String(v).toLowerCase()] || "s-neutral";
+  return `<span class="badge ${cls}">${esc(v)}</span>`;
+}
+function renderMediaTech(media) {
+  media = media || {};
+  if (!media.available) return media.note ? `<p class="mut">⚙ ${esc(media.note)}</p>` : "";
+  const m = media.metadata || {}, v = m.video || {}, au = m.audio || {};
+  const mb = b => b ? (b / 1048576).toFixed(1) + " MB" : "?";
+  const kbps = b => b ? Math.round(b / 1000) + " kbps" : "?";
+  const dur = m.duration_sec != null ? Math.round(m.duration_sec) + "s" : "?";
+  const metaTable = `<table><tbody>
+    <tr><th>Container</th><td>${esc(m.container || "?")}</td><th>Duration</th><td>${esc(dur)}</td></tr>
+    <tr><th>Video codec</th><td>${esc(v.codec || "?")}${v.profile ? ` (${esc(v.profile)})` : ""}</td>
+        <th>Resolution</th><td>${v.width && v.height ? `${v.width}×${v.height}` : "?"}${v.orientation ? ` · ${esc(v.orientation)}` : ""}${v.aspect_ratio ? ` · ${esc(v.aspect_ratio)}` : ""}</td></tr>
+    <tr><th>Frame rate</th><td>${v.fps ? esc(v.fps) + " fps" : "?"}</td>
+        <th>Audio</th><td>${esc(au.codec || "?")}${au.channels ? ` · ${au.channels}ch` : ""}${au.sample_rate ? ` · ${Math.round(au.sample_rate / 1000)}kHz` : ""}</td></tr>
+    <tr><th>Overall bitrate</th><td>${kbps(m.overall_bitrate)}</td><th>File size</th><td>${mb(m.size_bytes)}</td></tr>
+  </tbody></table>`;
+
+  const plat = arr(media.platform_readiness);
+  const platTable = plat.length ? `<p class="mut" style="margin-top:12px;">Platform readiness:</p><table>
+    <thead><tr><th>Platform</th><th>Verdict</th><th>Why</th></tr></thead><tbody>
+    ${plat.map(p => `<tr><td>${esc(p.platform)}</td><td>${techBadge(p.verdict)}</td>
+      <td>${arr(p.checks).filter(c => c.ok === false).map(c => `${esc(c.label)}: ${esc(c.detail)}`).join("<br>") || '<span class="mut">all checks pass</span>'}</td></tr>`).join("")}
+    </tbody></table>` : "";
+
+  const dev = arr(media.device_compatibility);
+  const devTable = dev.length ? `<p class="mut" style="margin-top:12px;">Device playback:</p><table>
+    <thead><tr><th>Device / target</th><th>Verdict</th><th>Reason</th><th>Notes</th></tr></thead><tbody>
+    ${dev.map(d => `<tr><td>${esc(d.device)}</td><td>${techBadge(d.verdict)}</td><td>${esc(d.reason)}</td><td class="mut">${esc(d.notes)}</td></tr>`).join("")}
+    </tbody></table>` : "";
+
+  return metaTable + platTable + devTable +
+    `<p class="mut" style="font-size:12px;margin-top:10px;">Measured from the file with ffprobe (no AI). Platform specs and device support change over time and vary by model — treat results as “likely”, not guaranteed.</p>`;
+}
+
+function renderVideoCard(vid, filename, a, url, media) {
   a = a || {};
   const ov = a.video_overview || {};
   const cat = a.categorization || {};
@@ -642,6 +681,7 @@ function renderVideoCard(vid, filename, a, url) {
       ${section("Audio ↔ video relevance", arr(ava.mismatches).length || null, ava_inner)}
       ${section("Sentiment over time", arr(a.sentiment_timeline).length, st)}
       ${section("Validation & QA", arr(val.checks).length, validation)}
+      ${section("Platform & device compatibility", (media && media.available) ? arr(media.platform_readiness).length : null, renderMediaTech(media))}
       ${custom ? section("Custom findings", arr(a.custom_findings).length, custom) : ""}
       ${limitations ? section("Limitations & confidence", null, limitations) : ""}
     </div>

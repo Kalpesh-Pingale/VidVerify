@@ -37,44 +37,36 @@ See [FEATURES.md](FEATURES.md) for full descriptions and examples of each featur
   warning chip. *Reliability caveat: flags for human review; may miss fast or
   blurred items — not exhaustive.*
 
+## ✅ Phase 3 — ffprobe deterministic engine  (implemented 2026-12-14)
+
+Code landed in [`backend/mediaprobe.py`](backend/mediaprobe.py) (wired into
+`main.py`, rendered in `static/index.html`). Logic is unit-tested against mock
+ffprobe output; **live verification needs `ffprobe` installed** (see
+[DEPLOYMENT.md](DEPLOYMENT.md)).
+
+- **Video metadata extraction** — runs `ffprobe` on the already-saved temp upload
+  and parses container, video codec + profile/level, resolution, fps, bit depth,
+  pixel format, audio codec, channels, sample rate, bitrate, duration, size.
+- **Platform-readiness (social)** — aspect / duration / resolution / codec /
+  container vs. presets for Instagram Reels & Feed, TikTok, YouTube, YouTube
+  Shorts, X. Pass / warn / fail with the failing criteria listed.
+- **Device playback compatibility** — codec + container vs. per-target tables for
+  common US targets (iPhone/iPad, Android, Windows, macOS, Roku, Amazon Fire TV,
+  Apple TV, Chromecast/Google TV, Samsung/LG/Vizio smart TVs, Xbox, PlayStation,
+  universal web `<video>`) → supported / likely (needs remux) / unsupported, with
+  reason + notes.
+- **Graceful fallback** — if `ffprobe` is absent the section is skipped with a
+  note; the rest of the app is unaffected. Binary is resolved via `FFPROBE_PATH`,
+  then `PATH`, then the optional `static-ffmpeg` pip package.
+- Deterministic throughout — **Gemini is not involved** in these verdicts.
+
 ## 🧭 Planned work
 
-**Architecture note — two engines.** The remaining features split across two
-engines that we keep separate and then merge into one report:
-
-- **AI engine (Gemini):** things it can *see / hear* — caption accuracy and the
-  contrast / missing-captions parts of the accessibility audit.
-- **Deterministic engine (ffprobe):** file *facts* — platform specs and device
-  compatibility. (The already-shipped scorecard is also deterministic — computed
-  from the structured results, not the model.)
-
-The clean pattern: run `ffprobe` → feed the facts into the prompt as context (so
-Gemini can *explain* them in plain language) → render the deterministic verdicts
-directly.
-
-### Phase 3 — ffprobe deterministic engine
-- **Video metadata extraction** — run `ffprobe` on the already-saved temp upload;
-  parse container, video codec + profile/level, resolution, fps, bit depth,
-  color space, audio codec, channels, bitrate.
-- **A. Platform-readiness (social)** — exact aspect / duration / resolution vs.
-  Instagram / YouTube / TikTok presets.
-- **B. Device playback compatibility** — codec/container vs. per-device support
-  tables (Android/iOS, tablets, Roku, Windows/Mac, smart TVs).
-- **Notes / dependencies:**
-  - New **system dependency**: the `ffmpeg` / `ffprobe` binary (not a pip
-    package). Needs a local install and a Render build change (apt package or a
-    Docker image).
-  - **Graceful fallback**: if `ffprobe` is missing, skip this section with a clear
-    note so the rest of the app still works — don't couple the AI features to the
-    binary.
-  - Keep Gemini **out of the verdict**: facts come from ffprobe, plain-language
-    explanation from the model.
-
 ### Phase 4 — Polish
-- **C. Caption / subtitle accuracy** — compare burned-in OCR captions vs. the
+- **A. Caption / subtitle accuracy** — compare burned-in OCR captions vs. the
   transcript (wording + sync + missing spans). *Sidecar `.srt` handling optional /
   later.*
-- **D. Accessibility audit** — contrast + missing-captions via prompt.
+- **B. Accessibility audit** — contrast + missing-captions via prompt.
   **Strobe/flash detection is deferred** — it needs real frame decoding
   (ffmpeg/OpenCV), not the model, or it will hallucinate.
 

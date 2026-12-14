@@ -33,6 +33,7 @@ from analyzer import (  # noqa: E402  (after load_dotenv so the key is read)
     is_allowed_model,
     list_available_models,
 )
+from mediaprobe import analyze_media  # noqa: E402  — deterministic ffprobe technical checks
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -138,6 +139,10 @@ async def analyze(
                         )
                     f.write(chunk)
 
+            # Deterministic technical analysis (ffprobe) on the local file — runs
+            # regardless of Gemini and degrades gracefully if ffprobe is absent.
+            media_technical = await asyncio.to_thread(analyze_media, str(tmp_path))
+
             # Blocking Gemini work off the event loop.
             gemini_file = await asyncio.to_thread(
                 analyzer.upload_and_wait, str(tmp_path), file.filename or tmp_path.name
@@ -156,6 +161,7 @@ async def analyze(
                 "video_id": video_id,
                 "filename": file.filename,
                 "analysis": analysis,
+                "media_technical": media_technical,
                 "model": selected_model,
             })
         except HTTPException:

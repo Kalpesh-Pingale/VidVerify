@@ -182,6 +182,12 @@ blueprint is included for [Render](https://render.com):
 > video uploads), has short execution timeouts, and loses the in-memory video
 > registry between calls.
 
+> **Platform & device-compatibility checks need `ffprobe` (ffmpeg).** It's a
+> system binary, so Render's native `python` runtime won't provide it — see
+> [DEPLOYMENT.md](DEPLOYMENT.md) for the Docker image (recommended) or the
+> `static-ffmpeg` pip option, plus local install. Without it the app still runs
+> and just skips those checks.
+
 ## Free-tier quota & video length
 
 Video is **very token-heavy** (a video counts as many tokens per second), so the

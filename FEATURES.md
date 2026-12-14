@@ -126,6 +126,30 @@ speech for personal/sensitive data a publisher would normally redact.
 > sensitive values partly masked), severity, and a redaction recommendation.
 > Mirrored by the `no_pii_exposure` QA check.
 
+### 11. Platform-readiness check (social platforms)
+**Deterministic** (ffprobe, no AI): validates the file's real specs — aspect
+ratio, duration, resolution, video codec and container — against presets for
+**Instagram Reels / Feed, TikTok, YouTube, YouTube Shorts and X**, with a
+pass / warn / fail verdict and the failing criteria spelled out.
+> **Example:** A 1920×1080 (16:9) clip against **Instagram Reels** → FAIL aspect
+> ratio (wants 9:16); against **YouTube** → PASS. A vertical 1080×1920 H.264 MP4
+> passes Reels, TikTok and Shorts but fails Feed (wrong aspect) and X.
+>
+> Requires `ffprobe` (ffmpeg) — see [DEPLOYMENT.md](DEPLOYMENT.md). Without it the
+> section is skipped gracefully.
+
+### 12. Device playback compatibility (via `ffprobe`)
+**Deterministic** (ffprobe, no AI): compares the file's container + codec against
+per-target support tables for the common US playback targets — **iPhone/iPad,
+Android, Windows, macOS, Roku, Amazon Fire TV, Apple TV, Chromecast/Google TV,
+Samsung (Tizen), LG (webOS) & Vizio smart TVs, Xbox, PlayStation, and universal
+web `<video>`** — returning supported / likely (needs remux) / unsupported with
+the reason and a notes column.
+> **Example:** An **HEVC-in-MKV** file → `likely` on iOS & macOS (HEVC OK, but the
+> MKV container needs remuxing to MP4), `unsupported` on Windows (HEVC needs the
+> paid extension) and universal web (`h264`/MP4 only), `supported` on Android and
+> Roku. A plain H.264 MP4 is `supported` everywhere.
+
 ### Reliability & safety design
 Hardened prompt (**RICE POT**) with anti-hallucination rules ("observe, never
 invent"), robust JSON parsing with **self-heal** retries on malformed output, a
@@ -140,32 +164,13 @@ than refused.
 These are proposed and **not built yet**. See [ROADMAP.md](ROADMAP.md) for
 phasing, effort and risks.
 
-### A. Platform-readiness check (social platforms)
-Validates the video's specs against a chosen platform preset.
-> **Example:** A 1920×1080 (16:9), 3-minute clip against **Instagram Reels** →
-> FAIL aspect ratio (wants 9:16 vertical), FAIL duration (max 90s), PASS
-> resolution. Against **YouTube** → all PASS.
-
-### B. Device playback compatibility (via `ffprobe` — deterministic, no AI guessing)
-Reads the real container / codec / encoding metadata with **ffprobe** and
-compares it against per-device support tables (Android & iOS phones, tablets,
-Roku, Windows & Mac laptops, smart TVs).
-> **Example:** An **HEVC-in-MKV** file → FAIL on iOS Safari (needs H.264 High
-> ≤ L4.2, or HEVC in MP4/MOV), container-dependent on Roku, narrower support on
-> older Android. ffprobe reports the hard facts (codec, profile/level,
-> resolution, fps, bit depth, audio codec, bitrate); Gemini only *explains* them
-> in plain language.
->
-> ⚠️ This is **not** an AI feature — Gemini cannot read codecs and would
-> hallucinate a guess. The compatibility verdict is pure metadata + rules.
-
-### C. Caption / subtitle accuracy
+### A. Caption / subtitle accuracy
 Compares on-screen (burned-in) captions to what's actually spoken.
 > **Example:** Subtitle reads "Let's get started" @ `00:03` but the speaker says
 > "Let's get it started" → mismatch. Speaker talks `00:10–00:20` with no captions
 > → "missing captions." Captions lag the audio ~1s → sync issue.
 
-### D. Accessibility audit
+### B. Accessibility audit
 Checks accessibility signals and harm risks.
 > **Example:** Light-grey text on white @ `00:08` → "low contrast, hard to read."
 > No captions anywhere → "spoken content has no captions."
