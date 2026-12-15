@@ -14,7 +14,10 @@ the optional `static-ffmpeg` pip package. See DEPLOYMENT.md.
 
 NOTE: platform specs and device support tables change over time and vary by
 device model. Results say "likely", not "guaranteed". The presets/tables below are
-the single place to edit when they change.
+the single place to edit when they change. Each device verdict carries provenance
+(`source` / `owner` / `verified` / `lab_verified`): rows are placeholders seeded
+from general knowledge until confirmed against the real device lab — see the note
+above DEVICE_TARGETS for how to mark a row verified.
 """
 from __future__ import annotations
 
@@ -267,6 +270,18 @@ def check_platforms(meta: dict) -> list[dict]:
 #  Device playback compatibility
 # --------------------------------------------------------------------------- #
 
+# Provenance for the rows below. Until a row is confirmed against the device
+# lab it carries these defaults — i.e. it is a PLACEHOLDER seeded from general
+# knowledge, NOT a verified lab result. When the QA lab confirms a device/OS,
+# add "source", "owner" and "verified" (ISO date) to that row, e.g.:
+#   {"name": "Apple TV 4K (3rd gen)", "video_codecs": [...], "containers": [...],
+#    "source": "QA device lab", "owner": "device-test team",
+#    "verified": "2026-11-20", "notes": "..."}
+# A row with a "verified" date is reported as lab-verified; everything else is
+# labelled as an unverified placeholder so no verdict is mistaken for a fact.
+_UNVERIFIED_SOURCE = "seeded from general knowledge — NOT lab-verified"
+_UNVERIFIED_OWNER = "unassigned"
+
 # Edit these tables when device support changes. Codec names match ffprobe
 # codec_name values (h264, hevc, vp9, av1, vp8, mpeg4, ...).
 DEVICE_TARGETS: list[dict[str, Any]] = [
@@ -340,8 +355,19 @@ def check_devices(meta: dict) -> list[dict]:
         else:
             verdict = "unsupported"
             reason = f"codec '{codec}' is not supported"
-        results.append({"device": d["name"], "verdict": verdict,
-                        "reason": reason, "notes": d["notes"]})
+
+        verified = d.get("verified")  # ISO date string, present only on lab-confirmed rows
+        results.append({
+            "device": d["name"],
+            "verdict": verdict,
+            "reason": reason,
+            "notes": d["notes"],
+            # Provenance — so every verdict is defensible, not an anonymous guess.
+            "source": d.get("source", _UNVERIFIED_SOURCE),
+            "owner": d.get("owner", _UNVERIFIED_OWNER),
+            "verified": verified,
+            "lab_verified": bool(verified),
+        })
     return results
 
 
