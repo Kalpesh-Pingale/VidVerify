@@ -50,11 +50,16 @@ VidVerify/
 ├── README.md
 ├── samples/                  # Put your own test videos here (git-ignored; not committed)
 └── backend/
-    ├── main.py               # FastAPI app: /api/analyze, /api/ask, /api/models, serves the UI
-    ├── analyzer.py           # Gemini Files API upload + structured analysis; model list
+    ├── main.py               # FastAPI app: /api/analyze, /api/ask, /api/videos (purge), serves the UI
+    ├── analyzer.py           # Gemini: upload, structured analysis, Q&A, context cache; model list
+    ├── mediaprobe.py         # ffprobe engine: metadata + platform-readiness + device compatibility
     └── static/
         └── index.html        # Upload UI, model picker, category/audio-relevance, PDF export, Q&A
 ```
+
+> 🏗️ For the design — the two engines (ffprobe vs. Gemini), data-flow diagrams,
+> and where to change what — see **[ARCHITECTURE.md](ARCHITECTURE.md)**, and
+> **[OWNERS-GUIDE.md](OWNERS-GUIDE.md)** for the full owner's reference + team Q&A.
 
 ## Setup
 

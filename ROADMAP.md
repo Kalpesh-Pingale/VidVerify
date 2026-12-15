@@ -60,6 +60,24 @@ ffprobe output; **live verification needs `ffprobe` installed** (see
   then `PATH`, then the optional `static-ffmpeg` pip package.
 - Deterministic throughout — **Gemini is not involved** in these verdicts.
 
+## ✅ Q&A context caching — cost optimization  (implemented 2026-12-15)
+
+Follow-up Q&A no longer re-tokenizes the whole video on every question. The
+video(s) + system prompt are cached once via Gemini **`CachedContent`**
+(`get_or_create_cache` / `ask(..., cache_name=...)` in
+[`backend/analyzer.py`](backend/analyzer.py), wired into `/api/ask`); each
+question then sends only the question text. TTL via `GEMINI_CACHE_TTL_SECONDS`
+(default 3600s). **Output is unchanged** — the model sees identical content, and
+every path falls back to inline on any issue (below cache minimum, unsupported
+model, expired cache, SDK error), so caching can never break or alter answers.
+Caches are invalidated when a video is purged.
+
+> Also landed 2026-12-15: on-demand data purge — `DELETE /api/videos/{id}` and
+> `DELETE /api/videos` remove the uploaded copy from Gemini's Files API (which
+> otherwise auto-expires in ~48h); and device-compatibility verdicts now carry
+> provenance (`source` / `owner` / `verified` / `lab_verified`) so each row can
+> be marked lab-verified instead of a general-knowledge placeholder.
+
 ## 🧭 Planned work
 
 ### Phase 4 — Polish
@@ -69,6 +87,42 @@ ffprobe output; **live verification needs `ffprobe` installed** (see
 - **B. Accessibility audit** — contrast + missing-captions via prompt.
   **Strobe/flash detection is deferred** — it needs real frame decoding
   (ffmpeg/OpenCV), not the model, or it will hallucinate.
+
+### Phase 5 — Richer device verdict *(optional; low effort, high value)*
+Fold metadata **already extracted** by `extract_metadata()` but not yet used by
+`check_devices()` into the per-device verdict, so "supported" stops meaning
+"codec+container only":
+- **Codec profile + level** (e.g. H.264 High L5.2, 4K60) vs per-device ceilings.
+- **Bit depth / HDR** (`pix_fmt` 10-bit, HDR10/Dolby Vision) — plays on newer
+  targets, not older ones.
+- **Audio codec** — the tables say "codec & container" but only *video* codec is
+  checked; AC-3 / E-AC-3 / DTS can leave web `<video>` and many phones silent.
+
+### Phase 6 — Deterministic ffprobe validation suite *(driven by team requirements)*
+Further **header-level, no-AI, no-frame-decode** checks ffprobe already supports
+but VidVerify does not yet validate. Scope to what the device-testing team
+actually asks for:
+1. **Integrity / corruption** — truncated or malformed files, decode-error counts
+   (`-count_frames`), flagged before analysis.
+2. **Audio presence & A/V sync offset** — missing audio stream, or `start_time`
+   skew between audio and video.
+3. **Variable vs constant frame rate** — `avg_frame_rate` vs `r_frame_rate`
+   mismatch (VFR sync issues on some players/editors).
+4. **Extra streams** — embedded subtitle tracks, multiple audio languages,
+   attached cover art, timecode/data streams.
+5. **Rotation metadata** — `rotate` tag / display matrix (portrait-as-landscape
+   renders sideways on players that ignore the flag).
+6. **Bitrate sanity** — suspiciously low bitrate for the resolution (re-compressed
+   / poor quality) or excessively high (upload-size problems).
+7. **Metadata / privacy leakage** — `format.tags`: GPS location, device
+   make/model, authoring software, author. *Deterministic — complements the
+   Phase 2 (AI-based) PII feature.*
+8. **Faststart / `moov` atom placement** — is the MP4 progressively streamable
+   (moov at front) or does it need a full download first.
+9. **Keyframe interval (GOP)** — relevant to HLS / streaming readiness.
+
+*Out of scope for ffprobe (deferred — needs frame decoding or the model): strobe/
+flash timing, visual quality, caption accuracy, scene content.*
 
 ---
 

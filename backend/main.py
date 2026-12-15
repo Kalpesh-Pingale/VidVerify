@@ -1,12 +1,20 @@
 """Video Analysis & Validation — FastAPI backend.
 
-Serves a single-page UI and exposes two endpoints:
-  POST /api/analyze  — upload one or more videos, get structured analysis JSON
-  POST /api/ask      — ask a free-form question about already-analyzed videos
+Serves a single-page UI and exposes:
+  POST   /api/analyze           — upload one or more videos, get analysis JSON
+  POST   /api/ask               — ask a free-form question about analyzed videos
+  DELETE /api/videos/{video_id} — purge one video from Gemini + the registry
+  DELETE /api/videos            — purge ALL videos from Gemini + clear registry
+
+Data flow per upload: the file is written to a temp dir, read locally by ffprobe
+(no network), then uploaded to Google's Gemini Files API for AI analysis. The
+local temp copy is deleted right after analysis; the Gemini copy is kept so
+follow-up Q&A works and otherwise auto-expires after ~48h. Use the DELETE
+endpoints to purge the Gemini copy on demand.
 
 Uploaded videos are registered in-memory (video_id -> Gemini file handle) so
-follow-up questions don't need a re-upload. Gemini's Files API keeps files for
-~48h; restart the server to clear the registry.
+follow-up questions don't need a re-upload; restart the server to clear the
+registry.
 """
 
 from __future__ import annotations
@@ -196,13 +204,76 @@ async def ask(body: AskRequest):
             await asyncio.to_thread(analyzer.client.files.get, name=name)
             for name in gemini_files
         ]
-        answer = await asyncio.to_thread(analyzer.ask, handles, body.question, selected_model)
+        # Reuse a server-side context cache so follow-up questions don't re-send
+        # (re-tokenize) the whole video each time — a cost/latency win that does
+        # not change the model's output. None when caching isn't available.
+        cache_name = await asyncio.to_thread(
+            analyzer.get_or_create_cache, handles, selected_model
+        )
+        try:
+            answer = await asyncio.to_thread(
+                analyzer.ask, handles, body.question, selected_model, cache_name
+            )
+        except Exception:  # noqa: BLE001
+            if not cache_name:
+                raise
+            # Cache may have expired/been evicted — drop it and retry inline.
+            analyzer.invalidate_cache(handles, selected_model)
+            answer = await asyncio.to_thread(
+                analyzer.ask, handles, body.question, selected_model, None
+            )
     except RuntimeError as e:
         raise HTTPException(500, str(e))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, f"Q&A failed: {e}")
 
     return {"answer": answer, "model": selected_model}
+
+
+# --------------------------------------------------------------------------- #
+#  Data purge — remove uploaded content from Gemini on demand
+# --------------------------------------------------------------------------- #
+# The local temp copy is always deleted right after analysis (see /api/analyze).
+# The copy uploaded to Google's Gemini Files API is kept so follow-up Q&A works,
+# and otherwise auto-expires after ~48h. These endpoints let a caller purge that
+# Gemini copy explicitly — important for strict data-handling requirements.
+# NOTE: after purging a video, follow-up Q&A for it is no longer possible.
+
+
+@app.delete("/api/videos/{video_id}")
+async def delete_video(video_id: str):
+    """Purge one analyzed video from Gemini and drop it from the registry."""
+    entry = VIDEOS.pop(video_id, None)
+    if not entry:
+        raise HTTPException(
+            404, f"Video '{video_id}' not found (already purged or never analyzed)."
+        )
+    try:
+        analyzer = get_analyzer()
+        analyzer.drop_caches_for(entry["gemini_name"])  # invalidate any Q&A cache
+        gemini_deleted = await asyncio.to_thread(analyzer.delete_file, entry["gemini_name"])
+    except Exception:  # noqa: BLE001 — registry entry is already removed; report best-effort
+        gemini_deleted = False
+    return {"video_id": video_id, "gemini_deleted": gemini_deleted}
+
+
+@app.delete("/api/videos")
+async def delete_all_videos():
+    """Purge ALL analyzed videos from Gemini and clear the registry."""
+    entries = list(VIDEOS.items())
+    VIDEOS.clear()
+    purged, failed = 0, 0
+    if entries:
+        try:
+            analyzer = get_analyzer()
+            for _vid, entry in entries:
+                analyzer.drop_caches_for(entry["gemini_name"])  # invalidate any Q&A cache
+                ok = await asyncio.to_thread(analyzer.delete_file, entry["gemini_name"])
+                purged += 1 if ok else 0
+                failed += 0 if ok else 1
+        except Exception:  # noqa: BLE001 — analyzer unavailable; registry already cleared
+            failed = len(entries) - purged
+    return {"requested": len(entries), "gemini_deleted": purged, "gemini_delete_failures": failed}
 
 
 # --------------------------------------------------------------------------- #

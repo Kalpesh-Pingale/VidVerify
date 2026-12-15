@@ -27,6 +27,13 @@ from google.genai import types
 
 PROMPT_FILE = Path(__file__).resolve().parent.parent / "Prompt.md"
 
+# Gemini context-cache lifetime for Q&A. A cache stores the already-tokenized
+# video(s) + system prompt server-side so each follow-up question only sends the
+# question text instead of re-ingesting the whole video. Caching is a cost/latency
+# optimization only — the model sees identical content, so output is unchanged.
+# Configurable; keep it well under the Files API's ~48h file lifetime.
+CACHE_TTL_SECONDS = int(os.getenv("GEMINI_CACHE_TTL_SECONDS", "3600"))
+
 
 def _extract_section(markdown: str, name: str) -> str:
     """Pull the text between <!-- BEGIN name --> and <!-- END name -->."""
@@ -227,6 +234,8 @@ class VideoAnalyzer:
         # Fallback model when a request doesn't specify one.
         self.model = configured_default_model()
         self.prompts = Prompts()
+        # Q&A context caches: (frozenset(file names), model) -> cache name.
+        self._caches: dict[tuple, str] = {}
 
     # -- Files API -------------------------------------------------------- #
 
@@ -250,11 +259,81 @@ class VideoAnalyzer:
             time.sleep(3)
             uploaded = self.client.files.get(name=uploaded.name)
 
-    def delete_file(self, name: str) -> None:
+    def delete_file(self, name: str) -> bool:
+        """Delete an uploaded file from Gemini's Files API. Returns True on success.
+
+        Best-effort: Gemini auto-expires uploads after ~48h anyway, so a failure
+        here is not fatal — but callers may want to report whether the explicit
+        purge actually landed (e.g. for a client with strict data-handling needs).
+        """
         try:
             self.client.files.delete(name=name)
+            return True
         except Exception:
-            pass  # best-effort cleanup; files auto-expire after 48h anyway
+            return False
+
+    # -- Q&A context caching --------------------------------------------- #
+    # Reduces per-question token cost: the video(s) + system prompt are cached on
+    # Gemini's side once, then each follow-up question reuses them instead of
+    # re-sending (re-tokenizing) the whole video. Purely a cost/latency win —
+    # cached content is byte-identical to sending it inline, so model output does
+    # not change. Every path falls back to inline on any problem, so caching can
+    # never break or alter Q&A: worst case it costs the same as before.
+
+    @staticmethod
+    def _cache_key(gemini_files: list, model: str | None) -> tuple | None:
+        try:
+            names = frozenset(getattr(f, "name", None) or str(f) for f in gemini_files)
+        except Exception:
+            return None
+        return (names, model) if names else None
+
+    def get_or_create_cache(self, gemini_files: list, model: str | None) -> str | None:
+        """Return a CachedContent name for these files+model, creating it if needed.
+
+        Returns None when caching is unavailable — content below Gemini's cache
+        minimum token count, a model that doesn't support explicit caching, or any
+        SDK error. Callers then send the files inline, with identical model output.
+        """
+        key = self._cache_key(gemini_files, model)
+        if key is None:
+            return None
+        existing = self._caches.get(key)
+        if existing:
+            return existing
+        try:
+            cache = self.client.caches.create(
+                model=model or self.model,
+                config=types.CreateCachedContentConfig(
+                    contents=list(gemini_files),
+                    system_instruction=self.prompts.system,
+                    ttl=f"{CACHE_TTL_SECONDS}s",
+                ),
+            )
+        except Exception as e:  # noqa: BLE001 — caching is best-effort; fall back inline
+            print(f"[cache] not cached, using inline Q&A ({e})")
+            return None
+        self._caches[key] = cache.name
+        return cache.name
+
+    def invalidate_cache(self, gemini_files: list, model: str | None) -> None:
+        """Drop (and best-effort delete) the cache for these files+model."""
+        key = self._cache_key(gemini_files, model)
+        if key and key in self._caches:
+            name = self._caches.pop(key)
+            try:
+                self.client.caches.delete(name=name)
+            except Exception:
+                pass
+
+    def drop_caches_for(self, gemini_name: str) -> None:
+        """Remove every cache that references a now-deleted uploaded file."""
+        for key in [k for k in self._caches if gemini_name in k[0]]:
+            name = self._caches.pop(key)
+            try:
+                self.client.caches.delete(name=name)
+            except Exception:
+                pass
 
     # -- Generation with retry ------------------------------------------- #
 
@@ -391,19 +470,35 @@ class VideoAnalyzer:
 
     # -- Q&A -------------------------------------------------------------- #
 
-    def ask(self, gemini_files: list, question: str, model: str | None = None) -> str:
-        """Answer a free-form question about one or more uploaded videos."""
+    def ask(
+        self,
+        gemini_files: list,
+        question: str,
+        model: str | None = None,
+        cache_name: str | None = None,
+    ) -> str:
+        """Answer a free-form question about one or more uploaded videos.
+
+        When `cache_name` is given, the video(s) + system prompt come from the
+        server-side context cache and only the question text is sent; otherwise
+        the files are sent inline. Both paths feed the model identical content.
+        """
         self.prompts.reload()
         prompt = self.prompts.qa.replace("{question}", question.strip())
-        contents: list[Any] = list(gemini_files)
-        contents.append(prompt)
         qa_cfg: dict[str, Any] = dict(
-            system_instruction=self.prompts.system,
             temperature=0.2,  # low temperature keeps answers grounded (anti-hallucination)
         )
         ss = _safety_settings()
         if ss:
             qa_cfg["safety_settings"] = ss
+
+        if cache_name:
+            # Video + system instruction live in the cache; send only the question.
+            qa_cfg["cached_content"] = cache_name
+            contents: list[Any] = [prompt]
+        else:
+            qa_cfg["system_instruction"] = self.prompts.system
+            contents = list(gemini_files) + [prompt]
 
         response = self._generate(
             model=model,
