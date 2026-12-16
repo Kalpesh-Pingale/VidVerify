@@ -3,10 +3,12 @@
 Upload one or more videos and get an AI-generated, timestamp-anchored analysis:
 scenes & scene changes, objects, on-screen text (OCR), people, logos/brands,
 speech transcript, non-speech audio, abusive/offensive language, PII exposure,
-key moments, sentiment over time, and a QA/validation pass (technical quality,
-content flags, pass/fail checks) topped with an overall scorecard. You can
-then **ask free-form questions** about the video(s) — including comparisons
-across multiple videos.
+caption/subtitle accuracy, an accessibility audit, key moments, sentiment over
+time, and a QA/validation pass (technical quality, content flags, pass/fail
+checks) topped with an overall scorecard. It also runs **deterministic**
+(ffprobe, no AI) **platform-readiness** and **device-playback compatibility**
+checks on the file itself. You can then **ask free-form questions** about the
+video(s) — including comparisons across multiple videos.
 
 **Key features:**
 - **Full video analysis** — scenes, objects, OCR, people, logos, speech
@@ -22,11 +24,26 @@ across multiple videos.
 - **PII / sensitive-info detection** — flags exposed faces, license plates,
   emails, phone numbers, addresses, card/ID numbers, passwords and private
   screens, each with a severity and a redaction recommendation.
+- **Caption / subtitle accuracy** — compares burned-in captions/subtitles against
+  the spoken transcript and flags wording mismatches, missing/extra captions,
+  out-of-sync spans, misspellings and untranslated spans.
+- **Accessibility audit** — flags low-contrast or unreadable text, speech without
+  captions, and audio-only or colour-only information. *(Flashing/strobe risk is
+  deliberately not evaluated — it needs frame decoding, not the model.)*
+- **Platform-readiness check** — **deterministic** (ffprobe, no AI): validates the
+  file's aspect ratio, duration, resolution, codec and container against presets
+  for Instagram Reels/Feed, TikTok, YouTube, YouTube Shorts and X (pass/warn/fail).
+- **Device playback compatibility** — **deterministic** (ffprobe, no AI): checks
+  the container + codec against support tables for common targets (iPhone/iPad,
+  Android, Windows, macOS, Roku, Fire TV, Apple TV, Chromecast, smart TVs, Xbox,
+  PlayStation, universal web) → supported / likely (needs remux) / unsupported.
 - **Validation scorecard** — a deterministic 0–100 score and a pass / warn / fail
   verdict at the top of each report, listing the reason behind every deduction.
-- **QA / validation** — technical-quality and pass/fail checks (including
-  `no_abusive_language` and `no_pii_exposure` checks).
-- **Interactive Q&A** across one or more analyzed videos.
+- **QA / validation** — technical-quality and 14 pass/fail checks (including
+  `no_abusive_language`, `no_pii_exposure`, `captions_accurate` and
+  `no_accessibility_issues`).
+- **Interactive Q&A** across one or more analyzed videos — fast, text-first
+  (answers from the stored analysis, so the video isn't re-sent each question).
 - **Model picker + PDF export** — choose the Gemini model per request, and
   download a clean PDF report of the results for future reference.
 
@@ -129,8 +146,11 @@ Open **http://localhost:8000** → choose videos → pick a **model** (optional)
 
 ## How it works
 
-1. Each uploaded video is sent to Gemini's **Files API** and the app waits until
-   it's processed.
+1. Each uploaded file is read **locally by `ffprobe`** (no AI) for its real
+   container/codec metadata → the deterministic platform-readiness and
+   device-compatibility checks — then sent to Gemini's **Files API** for the AI
+   analysis. The two tracks are independent: if `ffprobe` is missing, those checks
+   are skipped and everything else still runs.
 2. The **master prompt** (`Prompt.md`) asks Gemini for one strict JSON object
    covering every analysis dimension; the UI renders it into sections.
 3. The **model dropdown** lets you choose which Gemini model runs the analysis
@@ -138,8 +158,10 @@ Open **http://localhost:8000** → choose videos → pick a **model** (optional)
    `gemini-3.5-flash-lite`) and run again — the backend also auto-retries
    transient overloads with exponential backoff before surfacing an error.
 4. Clicking any **timestamp** seeks the in-browser video player to that moment.
-5. **Q&A** re-uses the already-uploaded file(s) (no re-upload) so follow-up
-   questions are fast; select multiple videos to compare them.
+5. **Q&A** is **text-first**: follow-up questions are answered from each video's
+   already-produced analysis (the video isn't re-sent), so they're fast and cheap;
+   select multiple videos to compare them. *(Answers are limited to what the
+   analysis captured — re-analyze for a fresh look at the footage.)*
 6. **Download PDF** turns the on-screen results into a clean, print-friendly
    report (done in the browser — no server round-trip).
 
