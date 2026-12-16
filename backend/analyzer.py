@@ -55,6 +55,11 @@ class Prompts:
         self.system = _extract_section(text, "SYSTEM")
         self.analysis = _extract_section(text, "ANALYSIS")
         self.qa = _extract_section(text, "QA")
+        # Text-grounded Q&A prompt; optional so an older Prompt.md still loads.
+        try:
+            self.qa_text = _extract_section(text, "QA_TEXT")
+        except ValueError:
+            self.qa_text = self.qa
 
 
 # --------------------------------------------------------------------------- #
@@ -236,6 +241,9 @@ class VideoAnalyzer:
         self.prompts = Prompts()
         # Q&A context caches: (frozenset(file names), model) -> cache name.
         self._caches: dict[tuple, str] = {}
+        # Models whose API doesn't support explicit context caching (404/unsupported):
+        # once seen, we stop attempting caches.create for them and go straight to inline.
+        self._cache_unsupported: set[str] = set()
 
     # -- Files API -------------------------------------------------------- #
 
@@ -298,12 +306,15 @@ class VideoAnalyzer:
         key = self._cache_key(gemini_files, model)
         if key is None:
             return None
+        mdl = model or self.model
+        if mdl in self._cache_unsupported:
+            return None  # already known not to support caching — skip the wasted call
         existing = self._caches.get(key)
         if existing:
             return existing
         try:
             cache = self.client.caches.create(
-                model=model or self.model,
+                model=mdl,
                 config=types.CreateCachedContentConfig(
                     contents=list(gemini_files),
                     system_instruction=self.prompts.system,
@@ -311,7 +322,13 @@ class VideoAnalyzer:
                 ),
             )
         except Exception as e:  # noqa: BLE001 — caching is best-effort; fall back inline
-            print(f"[cache] not cached, using inline Q&A ({e})")
+            msg = str(e).lower()
+            if any(h in msg for h in ("404", "not found", "does not support", "unsupported", "not supported")):
+                # Permanent for this model — stop retrying it on every question.
+                self._cache_unsupported.add(mdl)
+                print(f"[cache] model '{mdl}' does not support context caching; using inline Q&A from now on.")
+            else:
+                print(f"[cache] not cached this time, using inline Q&A ({e})")
             return None
         self._caches[key] = cache.name
         return cache.name
@@ -503,6 +520,45 @@ class VideoAnalyzer:
         response = self._generate(
             model=model,
             contents=contents,
+            config=types.GenerateContentConfig(**qa_cfg),
+        )
+        return (response.text or "").strip()
+
+    def ask_text(
+        self,
+        videos: list[tuple[str, dict]],
+        question: str,
+        model: str | None = None,
+    ) -> str:
+        """Answer a follow-up question from the stored analysis — no video re-sent.
+
+        `videos` is a list of (label, analysis_dict). The analysis JSON is sent as
+        text grounding, so Q&A is fast and cheap: the heavy video tokens are never
+        re-ingested. The trade-off is that answers are limited to what the analysis
+        already captured (handled by the QA_TEXT prompt, which says so plainly).
+        """
+        self.prompts.reload()
+        parts = []
+        for i, (label, analysis) in enumerate(videos, 1):
+            body = json.dumps(analysis, ensure_ascii=False)
+            parts.append(f"### Video {i}: {label}\n{body}")
+        context = "\n\n".join(parts) if parts else "(no analysis available)"
+        prompt = (
+            self.prompts.qa_text
+            .replace("{context}", context)
+            .replace("{question}", question.strip())
+        )
+        qa_cfg: dict[str, Any] = dict(
+            temperature=0.2,
+            system_instruction=self.prompts.system,
+        )
+        ss = _safety_settings()
+        if ss:
+            qa_cfg["safety_settings"] = ss
+
+        response = self._generate(
+            model=model,
+            contents=[prompt],
             config=types.GenerateContentConfig(**qa_cfg),
         )
         return (response.text or "").strip()

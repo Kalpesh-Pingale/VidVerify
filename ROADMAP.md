@@ -60,17 +60,22 @@ ffprobe output; **live verification needs `ffprobe` installed** (see
   then `PATH`, then the optional `static-ffmpeg` pip package.
 - Deterministic throughout — **Gemini is not involved** in these verdicts.
 
-## ✅ Q&A context caching — cost optimization  (implemented 2026-12-15)
+## ✅ Fast Q&A — text-first  (implemented 2026-12-16, supersedes caching)
 
-Follow-up Q&A no longer re-tokenizes the whole video on every question. The
-video(s) + system prompt are cached once via Gemini **`CachedContent`**
-(`get_or_create_cache` / `ask(..., cache_name=...)` in
-[`backend/analyzer.py`](backend/analyzer.py), wired into `/api/ask`); each
-question then sends only the question text. TTL via `GEMINI_CACHE_TTL_SECONDS`
-(default 3600s). **Output is unchanged** — the model sees identical content, and
-every path falls back to inline on any issue (below cache minimum, unsupported
-model, expired cache, SDK error), so caching can never break or alter answers.
-Caches are invalidated when a video is purged.
+Follow-up Q&A no longer re-sends the video at all. `/api/ask` now answers from each
+video's **stored analysis JSON** via `ask_text(...)` ([`backend/analyzer.py`](backend/analyzer.py))
+and the `QA_TEXT` prompt ([`Prompt.md`](Prompt.md)) — the heavy video tokens are
+never re-ingested, so Q&A is fast and cheap, and it works even after the Gemini
+file is purged/expired. Trade-off: answers are limited to what the analysis
+captured (the prompt says so and declines to guess).
+
+*Why the pivot:* the earlier **Q&A context caching** (`CachedContent`,
+implemented 2026-12-15) turned out to 404 on `gemini-3.8-flash` (`caches.create`
+not supported), so it fell back to re-sending the whole video **inline every
+question** — which, with model overload (503) retries, made Q&A take minutes. The
+video-grounded `ask` + caching path is retained for a possible future "re-examine
+video" toggle (hybrid Q&A), and the backend now remembers a model that 404s and
+stops retrying caching for it (`_cache_unsupported`).
 
 > Also landed 2026-12-15: on-demand data purge — `DELETE /api/videos/{id}` and
 > `DELETE /api/videos` remove the uploaded copy from Gemini's Files API (which
@@ -81,12 +86,27 @@ Caches are invalidated when a video is purged.
 ## 🧭 Planned work
 
 ### Phase 4 — Polish
-- **A. Caption / subtitle accuracy** — compare burned-in OCR captions vs. the
-  transcript (wording + sync + missing spans). *Sidecar `.srt` handling optional /
-  later.*
-- **B. Accessibility audit** — contrast + missing-captions via prompt.
-  **Strobe/flash detection is deferred** — it needs real frame decoding
-  (ffmpeg/OpenCV), not the model, or it will hallucinate.
+- ✅ **A. Caption / subtitle accuracy** *(implemented 2026-12-15)* — new
+  `caption_subtitle_accuracy` schema block + analysis instruction + `captions_accurate`
+  QA check. The model compares burned-in captions/subtitles against the spoken
+  transcript and flags wording mismatches, missing/extra captions, out-of-sync
+  spans, misspellings and untranslated spans (with a `spoken` vs `caption` pair,
+  severity and timestamp). Rendered as its own report section + a "💬 caption
+  issues" header chip, and folded into the deterministic scorecard with lighter
+  weights (high −6 / medium −3 / low −1, de-duplicated) since it's a quality/
+  accessibility signal, not content severity. Only assessed when captions are
+  actually present. *Sidecar `.srt` handling still optional / later.*
+- ✅ **B. Accessibility audit** *(implemented 2026-12-15)* — new `accessibility`
+  schema block + analysis instruction + `no_accessibility_issues` QA check. The
+  model flags low-contrast/unreadable text, text over busy backgrounds, speech
+  without captions, and audio-only or colour-only information (each with type,
+  severity, timestamp and a recommendation), plus overall captioning coverage and
+  an accessibility rating. Rendered as its own section + a "♿ accessibility
+  issues" header chip, folded into the scorecard with the same lighter weights as
+  captions (high −6 / medium −3 / low −1, de-duplicated). **Strobe/flash
+  detection stays deferred** — the UI shows a static caveat that photosensitivity
+  risk is *not* evaluated (frame sampling is too coarse; it needs ffmpeg/OpenCV,
+  not the model). Contrast is judged qualitatively, never as invented ratios.
 
 ### Phase 5 — Richer device verdict *(optional; low effort, high value)*
 Fold metadata **already extracted** by `extract_metadata()` but not yet used by

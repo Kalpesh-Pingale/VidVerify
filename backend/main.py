@@ -190,38 +190,23 @@ async def ask(body: AskRequest):
         raise HTTPException(400, "Select at least one video to ask about.")
     selected_model = resolve_model(body.model)
 
-    gemini_files = []
+    # Text-first Q&A: answer from each video's stored analysis JSON, NOT by
+    # re-sending the video. This is fast and cheap (the heavy video tokens are
+    # never re-ingested) and works even after the Gemini file has expired/been
+    # purged, as long as the analysis is still in memory. Trade-off: answers are
+    # limited to what the analysis already captured (the QA_TEXT prompt says so).
+    videos: list[tuple[str, dict]] = []
     for vid in body.video_ids:
         entry = VIDEOS.get(vid)
         if not entry:
             raise HTTPException(404, f"Video '{vid}' not found. Re-analyze it and try again.")
-        gemini_files.append(entry["gemini_name"])
+        videos.append((entry.get("filename") or vid, entry.get("analysis") or {}))
 
     try:
         analyzer = get_analyzer()
-        # Resolve stored file names back to live handles.
-        handles = [
-            await asyncio.to_thread(analyzer.client.files.get, name=name)
-            for name in gemini_files
-        ]
-        # Reuse a server-side context cache so follow-up questions don't re-send
-        # (re-tokenize) the whole video each time — a cost/latency win that does
-        # not change the model's output. None when caching isn't available.
-        cache_name = await asyncio.to_thread(
-            analyzer.get_or_create_cache, handles, selected_model
+        answer = await asyncio.to_thread(
+            analyzer.ask_text, videos, body.question, selected_model
         )
-        try:
-            answer = await asyncio.to_thread(
-                analyzer.ask, handles, body.question, selected_model, cache_name
-            )
-        except Exception:  # noqa: BLE001
-            if not cache_name:
-                raise
-            # Cache may have expired/been evicted — drop it and retry inline.
-            analyzer.invalidate_cache(handles, selected_model)
-            answer = await asyncio.to_thread(
-                analyzer.ask, handles, body.question, selected_model, None
-            )
     except RuntimeError as e:
         raise HTTPException(500, str(e))
     except Exception as e:  # noqa: BLE001

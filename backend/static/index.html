@@ -439,6 +439,17 @@ function computeScorecard(a) {
     `quality issue: ${i.type || "issue"}${i.timestamp ? ` @ ${i.timestamp}` : ""}`,
     `tq|${i.timestamp || ""}|${sv(i.type)}`));
 
+  // Caption / subtitle accuracy (accessibility/quality — lighter weights than content)
+  const capSev = { high: 6, medium: 3, low: 1 };
+  arr((a.caption_subtitle_accuracy || {}).issues).forEach(x => ded(capSev[sv(x.severity)] || 2,
+    `caption ${x.type || "issue"}${x.timestamp ? ` @ ${x.timestamp}` : ""} (${sv(x.severity) || "?"})`,
+    `cap|${x.timestamp || ""}|${sv(x.type)}|${sv(x.severity)}`));
+
+  // Accessibility barriers (same lighter accessibility/quality weights)
+  arr((a.accessibility || {}).issues).forEach(x => ded(capSev[sv(x.severity)] || 2,
+    `accessibility: ${x.type || "issue"}${x.timestamp ? ` @ ${x.timestamp}` : ""} (${sv(x.severity) || "?"})`,
+    `acc|${x.timestamp || ""}|${sv(x.type)}|${sv(x.severity)}`));
+
   score = Math.max(0, Math.min(100, Math.round(score)));
   let verdict, cls;
   if (score >= 90) { verdict = "Pass"; cls = "pass"; }
@@ -456,7 +467,7 @@ function renderScorecard(a) {
     ? `<ul class="sc-reasons">${sc.reasons.slice(0, 6).map(r =>
         `<li><span class="sc-ded">−${r.pts}</span> ${esc(r.label)}</li>`).join("")}${
         sc.reasons.length > 6 ? `<li class="mut">…and ${sc.reasons.length - 6} more</li>` : ""}</ul>`
-    : `<p class="mut" style="margin:4px 0 0;">No issues detected across quality, content, language and PII checks.</p>`;
+    : `<p class="mut" style="margin:4px 0 0;">No issues detected across quality, content, language, PII, caption and accessibility checks.</p>`;
   return `<div class="sc-wrap">
       <div class="sc-head">🛡️ Validation scorecard
         <span class="sc-help">Starts at 100; points are deducted for each issue found — higher is cleaner.</span>
@@ -523,8 +534,18 @@ function renderVideoCard(vid, filename, a, url, media) {
   const piiRows = arr(pii.instances);
   const piiPresent = pii.present === true || piiRows.length > 0;
 
+  // Caption / subtitle accuracy (defined early so issues can surface in the category row)
+  const cap = a.caption_subtitle_accuracy || {};
+  const capRows = arr(cap.issues);
+  const capIssues = capRows.length > 0;
+
+  // Accessibility audit (defined early so issues can surface in the category row)
+  const acc = a.accessibility || {};
+  const accRows = arr(acc.issues);
+  const accIssues = accRows.length > 0;
+
   const sensitive = arr(cat.sensitive_content).filter(s => s && String(s).toLowerCase() !== "none");
-  const catRow = (cat.primary_category || arr(cat.tags).length || cat.maturity_rating || sensitive.length || abusivePresent || piiPresent) ? `
+  const catRow = (cat.primary_category || arr(cat.tags).length || cat.maturity_rating || sensitive.length || abusivePresent || piiPresent || capIssues || accIssues) ? `
     <div style="margin-bottom:8px;">
       ${cat.primary_category ? `<span class="chip chip-cat">🏷 ${esc(cat.primary_category)}</span>` : ""}
       ${arr(cat.tags).map(t => `<span class="chip">${esc(t)}</span>`).join("")}
@@ -532,6 +553,8 @@ function renderVideoCard(vid, filename, a, url, media) {
       ${sensitive.map(s => `<span class="chip chip-warn">⚠ ${esc(s)}</span>`).join("")}
       ${abusivePresent ? `<span class="chip chip-warn">🤬 abusive language</span>` : ""}
       ${piiPresent ? `<span class="chip chip-warn">🔒 PII exposed</span>` : ""}
+      ${capIssues ? `<span class="chip chip-warn">💬 caption issues</span>` : ""}
+      ${accIssues ? `<span class="chip chip-warn">♿ accessibility issues</span>` : ""}
     </div>` : "";
 
   const overview = `
@@ -621,6 +644,37 @@ function renderVideoCard(vid, filename, a, url, media) {
   const piiBlock = (piiTable || pii.summary) ?
     (piiTable + (pii.summary ? `<p class="mut" style="margin-top:8px;">${esc(pii.summary)}</p>` : "")) : "";
 
+  // Caption / subtitle accuracy
+  const capMeta = (cap.captions_present !== undefined || cap.overall_accuracy || cap.coverage) ?
+    `<p class="mut" style="margin:2px 0 8px;">Captions present: ${cap.captions_present ? "yes" : "no"}${
+      (cap.caption_type && String(cap.caption_type).toLowerCase() !== "none") ? ` · type: ${esc(cap.caption_type)}` : ""}${
+      cap.coverage ? ` · coverage: ${esc(cap.coverage)}` : ""}${
+      cap.overall_accuracy ? ` · accuracy: ${esc(cap.overall_accuracy)}` : ""}</p>` : "";
+  const capTable = capRows.length ? `<table>
+    <thead><tr><th>Time</th><th>Type</th><th>Spoken</th><th>Caption</th><th>Severity</th><th>Note</th></tr></thead><tbody>
+    ${capRows.map(x=>`<tr><td>${tsLink(x.timestamp,vid)}</td><td>${esc(x.type||"")}</td><td>${esc(x.spoken||"")}</td><td>${x.caption?`“${esc(x.caption)}”`:'<span class="mut">—</span>'}</td><td class="sev-${esc(String(x.severity||'').toLowerCase())}">${esc(x.severity||"")}</td><td>${esc(x.note||"")}</td></tr>`).join("")}
+    </tbody></table>` : "";
+  const captionBlock = (capMeta || capTable || cap.summary)
+    ? (capMeta + capTable + (cap.summary ? `<p class="mut" style="margin-top:8px;">${esc(cap.summary)}</p>` : ""))
+    : `<p class="mut">No caption/subtitle accuracy assessment was returned for this video${
+        arr(a.on_screen_text).some(t => /caption|subtitle/i.test(String(t.type||""))) ? "" : " (no captions/subtitles detected)"}.</p>`;
+
+  // Accessibility audit
+  const accMeta = (acc.captioning || acc.overall_rating || acc.audio_description_needed !== undefined) ?
+    `<p class="mut" style="margin:2px 0 8px;">${acc.overall_rating ? `Rating: ${esc(acc.overall_rating)}` : ""}${
+      acc.captioning ? ` · captioning: ${esc(acc.captioning)}` : ""}${
+      acc.audio_description_needed ? ` · audio description recommended` : ""}</p>` : "";
+  const accTable = accRows.length ? `<table>
+    <thead><tr><th>Time</th><th>Type</th><th>Barrier</th><th>Severity</th><th>Recommendation</th></tr></thead><tbody>
+    ${accRows.map(x=>`<tr><td>${tsLink(x.timestamp,vid)}</td><td>${esc(x.type||"")}</td><td>${esc(x.description||"")}</td><td class="sev-${esc(String(x.severity||'').toLowerCase())}">${esc(x.severity||"")}</td><td>${esc(x.recommendation||"")}</td></tr>`).join("")}
+    </tbody></table>` : "";
+  const accCaveat = `<p class="mut" style="font-size:12px;margin-top:10px;">⚠ Flashing / strobe (photosensitive-seizure) risk is <strong>not</strong> evaluated — frame sampling is too coarse to measure it reliably. Use a dedicated tool (e.g. PEAT) for that.</p>`;
+  const accessibilityBlock =
+    ((accMeta || accTable || acc.summary)
+      ? (accMeta + accTable + (acc.summary ? `<p class="mut" style="margin-top:8px;">${esc(acc.summary)}</p>` : ""))
+      : `<p class="mut">No accessibility assessment was returned for this video.</p>`)
+    + accCaveat;
+
   // Audio ↔ video relevance
   const ava = a.audio_video_alignment || {};
   const avaMismatches = arr(ava.mismatches).length ? `<p class="mut" style="margin-top:10px;">Mismatches:</p><table>
@@ -676,6 +730,8 @@ function renderVideoCard(vid, filename, a, url, media) {
       ${section("On-screen text (OCR)", arr(a.on_screen_text).length, ocr)}
       ${section("Logos & brands", arr(a.logos_brands).length, logos)}
       ${section("Speech & audio", arr(sa.transcript).length, speech)}
+      ${section("Caption / subtitle accuracy", capRows.length || null, captionBlock)}
+      ${section("Accessibility audit", accRows.length || null, accessibilityBlock)}
       ${section("Abusive / offensive language", ablRows.length || null, abusive)}
       ${section("PII / sensitive-info exposure", piiRows.length || null, piiBlock)}
       ${section("Audio ↔ video relevance", arr(ava.mismatches).length || null, ava_inner)}

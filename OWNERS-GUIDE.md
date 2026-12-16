@@ -157,9 +157,11 @@ Google** for the AI track. The ffprobe track is fully local.
   auto-expires after ≈48h. It can now be **purged on demand** via
   `DELETE /api/videos/{video_id}` (one video) or `DELETE /api/videos` (all) —
   these call `delete_file` ([backend/analyzer.py](backend/analyzer.py), returns
-  whether the purge landed) and drop the registry entry. *After purging, Q&A for
-  that video is no longer possible.* **Still open for production:** auto-purge on
-  a timer/session-end and a UI "delete" button — today purge is API-only.
+  whether the purge landed) and drop the registry entry. *Note: since Q&A is now
+  text-first (answers from the stored analysis, not the video), follow-up Q&A still
+  works after a purge as long as the analysis is in memory — it's the server
+  restart, not the purge, that ends Q&A.* **Still open for production:** auto-purge
+  on a timer/session-end and a UI "delete" button — today purge is API-only.
 
 **Q: Is analysis state persisted?**
 No database — results live in an **in-memory dict** (`VIDEOS` in
@@ -219,34 +221,33 @@ scales trivially; the AI track is bounded by Gemini quota and cost. Production
 scale = a sizing/architecture conversation.
 
 **Q: Does each follow-up question re-upload or re-analyze the video?**
-No to both — but there's a nuance worth understanding:
-- **Re-upload?** No. The video is uploaded to Gemini **once** at analysis time;
-  Q&A reuses that file handle.
-- **Re-run the full structured analysis?** No. Q&A uses a small separate prompt,
-  not the big analysis pass.
-- **Re-send the video to the model?** This is the subtle part. Gemini is
-  **stateless per request**, so *without caching* every question re-ingests the
-  whole video as input tokens — which is the real cost of chatty Q&A.
+No — and as of 2026-12-16 Q&A no longer re-sends the video at all:
+- **Re-upload?** No. The video is uploaded to Gemini **once** at analysis time.
+- **Re-run the full structured analysis?** No.
+- **Re-send the video to the model?** **No (current default).** Q&A is now
+  **text-first**: it answers from each video's **stored analysis JSON** (summaries,
+  transcript, OCR, flags, QA checks, …), not the video. The heavy video tokens are
+  never re-ingested, so Q&A is fast and cheap. See `ask_text(...)` in
+  [backend/analyzer.py](backend/analyzer.py) and the `QA_TEXT` prompt in
+  [Prompt.md](Prompt.md), wired into `/api/ask` in [backend/main.py](backend/main.py).
 
-**Q: How is that Q&A token cost controlled?**
-Via **Gemini context caching** (`CachedContent`). The video(s) + system prompt are
-cached on Gemini's side once; each follow-up question then sends only the question
-text and reuses the cached video, instead of re-tokenizing it every time. See
-`get_or_create_cache` / `ask(..., cache_name=...)` in
-[backend/analyzer.py](backend/analyzer.py), wired into `/api/ask` in
-[backend/main.py](backend/main.py). Cache lifetime is `GEMINI_CACHE_TTL_SECONDS`
-(default 3600s).
+**Q: What's the trade-off of text-first Q&A?**
+Answers are **limited to what the analysis already captured**. The model isn't
+re-watching the footage, so a question about a detail the analysis didn't record
+("what colour is the third car's numberplate?") gets an honest "not in the
+analysis — re-analyze for a fresh look," not a guess (the `QA_TEXT` prompt enforces
+this). For most follow-ups — "what's said at 00:12?", "summarise the threats",
+"compare the two clips" — the analysis has everything, and it's near-instant.
 
-**Q: Does caching change the answers / quality?**
-**No.** Caching is a cost/latency optimization only — the model receives
-**byte-identical content** whether the video is cached or sent inline, so outputs
-are unchanged. Every caching path **falls back to inline** on any problem (video
-below Gemini's cache-minimum token count, a model without caching support, an
-expired/evicted cache, any SDK error), so caching can never break or alter Q&A —
-worst case it simply costs the same as before. Trade-off to disclose: a cache has
-a small per-token-hour **storage cost** while it lives, which pays off whenever a
-video gets more than a couple of follow-up questions. Caches are also invalidated
-automatically when a video is purged ([§E](#e-data-privacy--security-critical-for-a-media-client)).
+**Q: Why not the Gemini context caching we built?**
+The code is still there (`get_or_create_cache` / `ask(..., cache_name=...)`), but
+**explicit caching isn't available on every model** — `gemini-3.8-flash` returns
+**404 Not Found** on `caches.create` (observed 2026-12-16), so caching fell back to
+re-sending the whole video **inline on every question**, which — with model
+**overload (503)** retries on top — made Q&A take minutes. Text-first sidesteps the
+whole problem: no video re-send, caching-capable model or not. The caching path is
+retained for a possible future "re-examine video" toggle (hybrid Q&A); the backend
+also now remembers a model that 404s and stops retrying it (`_cache_unsupported`).
 
 ---
 
@@ -413,15 +414,30 @@ One strict JSON object per video (schema in [Prompt.md](Prompt.md), §O of that
 file). Dimensions: `video_overview`, `categorization` (primary category, tags,
 maturity rating, sensitive content), `scenes`, `objects`, `on_screen_text` (OCR),
 `people`, `logos_brands`, `speech_audio` (transcript + non-speech + music),
-`abusive_language`, `pii_exposure`, `audio_video_alignment`, `key_moments`,
-`timeline`, `sentiment_timeline`, `validation`, `custom_findings`,
-`limitations_confidence`.
+`abusive_language`, `pii_exposure`, `caption_subtitle_accuracy`, `accessibility`,
+`audio_video_alignment`, `key_moments`, `timeline`, `sentiment_timeline`,
+`validation`, `custom_findings`, `limitations_confidence`.
 
-**The 12 standard QA checks** (each `pass`/`fail`/`n_a`) inside `validation.checks`:
+**`caption_subtitle_accuracy`** (Phase 4A) — when the video has burned-in
+captions/subtitles, the model compares them against the spoken transcript and
+flags wording mismatches, missing/extra captions, out-of-sync spans, misspellings
+and untranslated spans — each with a `spoken` vs `caption` pair, severity and
+timestamp — plus `captions_present`, `coverage` and `overall_accuracy`. Only
+assessed when captions are actually present.
+
+**`accessibility`** (Phase 4B) — flags accessibility barriers: low-contrast or
+unreadable text, text over busy backgrounds, speech without captions, and
+audio-only or colour-only information (type, severity, timestamp, recommendation),
+plus `captioning` coverage and an `overall_rating`. **Flashing/strobe risk is
+deliberately not evaluated** — the report shows a static caveat; it would need
+frame decoding, not the model. Contrast is judged qualitatively, never as invented
+ratios.
+
+**The 14 standard QA checks** (each `pass`/`fail`/`n_a`) inside `validation.checks`:
 `has_audio`, `has_speech`, `has_music`, `readable_onscreen_text`,
 `no_black_or_blank_frames`, `no_freeze_frames`, `audio_video_in_sync`,
 `audio_matches_video`, `no_obvious_quality_issues`, `no_abusive_language`,
-`no_pii_exposure`, `brand_safe`.
+`no_pii_exposure`, `captions_accurate`, `no_accessibility_issues`, `brand_safe`.
 
 > The schema is a **contract**: renamed/missing/extra keys break the report. If I
 > add a dimension I must update both [Prompt.md](Prompt.md) and the renderer in
@@ -442,6 +458,8 @@ deducts:
 | Audio↔video mismatch | high −10 · medium −5 · low −2 (−5 default) |
 | Overall `audio_video_alignment.match == "mismatch"` | −10 |
 | Each technical-quality issue | −5 |
+| Caption/subtitle issue (Phase 4A) | high −6 · medium −3 · low −1 (−2 default) |
+| Accessibility barrier (Phase 4B) | high −6 · medium −3 · low −1 (−2 default) |
 
 Then clamped to 0–100. **Verdict bands:** ≥90 **Pass** · ≥70 **Pass with
 warnings** · ≥50 **Needs review** · else **Fail**.
@@ -561,8 +579,9 @@ deduct again (de-dup), so the score stays 69, not 54.
   table (resolution/aspect are platform-readiness, not device).
 - *"Where do our videos go?"* → Local temp (deleted) + Google Gemini (~48h,
   purgeable). ffprobe is fully local.
-- *"Does each follow-up question re-analyze / cost more?"* → No re-upload, no
-  re-analysis; context caching avoids re-tokenizing the video. Output unchanged.
+- *"Does each follow-up question re-analyze / cost more?"* → No. Q&A is text-first:
+  it answers from the stored analysis JSON, never re-sending the video — fast and
+  cheap, but limited to what the analysis captured.
 - *"Does it refuse violent/adult content?"* → No, by design — it flags and
   describes it (`BLOCK_NONE`).
 - *"Is the score AI or deterministic?"* → Deterministic browser math from the AI's

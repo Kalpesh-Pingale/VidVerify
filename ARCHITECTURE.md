@@ -101,25 +101,27 @@ Key points:
 - Only the **Gemini-side copy** persists (for Q&A), auto-expiring ~48h or purged
   on demand.
 
-## 4. Data flow — ask (follow-up Q&A)
+## 4. Data flow — ask (follow-up Q&A, text-first)
 
 ```
 Browser  ──  POST /api/ask  { video_ids[], question, model }
   ▼
 FastAPI  (main.py)
-  ├─ look up VIDEOS[id].gemini_name  → resolve to live Gemini file handles
-  ├─ analyzer.get_or_create_cache(handles, model)     # CachedContent, or None
-  └─ analyzer.ask(handles, question, model, cache_name)
-         ├─ cache hit  → send ONLY the question; video+system prompt come from cache
-         └─ no cache   → send video handles + question inline (fallback)
-                └─► Gemini generate_content → plain-text answer
+  ├─ look up VIDEOS[id].analysis  (the stored analysis JSON — NOT the video)
+  └─ analyzer.ask_text([(label, analysis), ...], question, model)
+         └─ build a text prompt = analysis JSON (grounding) + question  [QA_TEXT]
+                └─► Gemini generate_content (text only) → plain-text answer
   ▼
 response: { answer, model }
 ```
 
-The cache makes repeat questions cheap (no video re-tokenization) **without
-changing output** — identical content reaches the model either way, and any cache
-problem falls back to the inline path. (See OWNERS-GUIDE §G.)
+Q&A is **text-first**: it answers from each video's already-produced analysis JSON,
+so the heavy video is **never re-sent** — fast and cheap, and it works even after
+the Gemini file is purged/expired (the analysis lives in memory). Trade-off:
+answers are limited to what the analysis captured. The older video-grounded path
+(`ask` + Gemini context caching) is retained in `analyzer.py` for a possible future
+"re-examine video" toggle, but explicit caching 404s on some models (e.g.
+`gemini-3.8-flash`), which is why text-first is the default. (See OWNERS-GUIDE §G.)
 
 ---
 

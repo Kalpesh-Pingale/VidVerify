@@ -58,7 +58,7 @@ speech, sexual/harassing language, threats and insults.
 - **Pass / fail checks** — `has_audio`, `has_speech`, `has_music`,
   `readable_onscreen_text`, `no_black_or_blank_frames`, `no_freeze_frames`,
   `audio_video_in_sync`, `audio_matches_video`, `no_obvious_quality_issues`,
-  `no_abusive_language`, `brand_safe`.
+  `no_abusive_language`, `no_pii_exposure`, `captions_accurate`, `brand_safe`.
 
 ### 6. Interactive Q&A
 Ask free-form questions about one or more already-analyzed videos (no re-upload).
@@ -91,6 +91,7 @@ the 0–100 range:
 | PII / sensitive-info exposure | −15 | −8 | −3 |
 | Audio ↔ video mismatch | −10 | −5 | −2 |
 | Technical-quality issue (freeze, black frame, blur, …) | −5 | −5 | −5 |
+| Caption / subtitle issue (accessibility/quality) | −6 | −3 | −1 |
 
 An extra **−10** applies when `audio_video_alignment.match` is `mismatch`.
 
@@ -150,6 +151,38 @@ the reason and a notes column.
 > paid extension) and universal web (`h264`/MP4 only), `supported` on Android and
 > Roku. A plain H.264 MP4 is `supported` everywhere.
 
+### 13. Caption / subtitle accuracy
+Compares **burned-in captions/subtitles** against the spoken transcript and flags
+wording **mismatches**, **missing**/**extra** captions, **out-of-sync** spans,
+**misspellings** and **untranslated** spans — each with a `spoken` vs `caption`
+pair, severity and timestamp — plus `captions_present`, `coverage` and
+`overall_accuracy`. Only assessed when captions are actually present; a video with
+none is never penalised. Shown as its own section + a "💬 caption issues" header
+chip, mirrored by the `captions_accurate` QA check, and folded into the scorecard
+with lighter weights (high −6 / medium −3 / low −1).
+> **Example:** Subtitle reads "Let's get started" @ `00:03` but the speaker says
+> "Let's get it started" → `mismatch`. Speaker talks `00:10–00:20` with no caption
+> → `missing_caption`. Captions lag the audio ~1s → `out_of_sync`.
+
+### 14. Accessibility audit
+Flags accessibility barriers for viewers with visual, hearing or cognitive needs:
+**low-contrast** or unreadable on-screen text, text that is **too small/brief** or
+over a **busy background**, spoken content with **no captions**, important
+**audio-only** information, and **colour-only** information — each with a type,
+severity, timestamp and a concrete recommendation, plus overall captioning
+coverage and an accessibility rating. Shown as its own section + a "♿
+accessibility issues" header chip, mirrored by the `no_accessibility_issues` QA
+check, and folded into the scorecard with lighter weights (high −6 / medium −3 /
+low −1). Contrast is judged qualitatively, never as invented ratios.
+> **Example:** Light-grey text on a white background @ `00:08` → `low_contrast_text`
+> (recommend higher contrast). A phone number given only in speech with no on-screen
+> text → `audio_only_information`.
+>
+> ⚠️ **Flashing / strobe (photosensitive-seizure) risk is deliberately NOT
+> evaluated** — Gemini samples ~1 frame/sec, too coarse to measure flash rate; the
+> report shows a caveat pointing to a dedicated tool (e.g. PEAT). Adding it would
+> require real frame decoding (ffmpeg/OpenCV), not the model.
+
 ### Reliability & safety design
 Hardened prompt (**RICE POT**) with anti-hallucination rules ("observe, never
 invent"), robust JSON parsing with **self-heal** retries on malformed output, a
@@ -164,18 +197,12 @@ than refused.
 These are proposed and **not built yet**. See [ROADMAP.md](ROADMAP.md) for
 phasing, effort and risks.
 
-### A. Caption / subtitle accuracy
-Compares on-screen (burned-in) captions to what's actually spoken.
-> **Example:** Subtitle reads "Let's get started" @ `00:03` but the speaker says
-> "Let's get it started" → mismatch. Speaker talks `00:10–00:20` with no captions
-> → "missing captions." Captions lag the audio ~1s → sync issue.
+### Richer device verdict & deterministic ffprobe suite (Phases 5–6)
+Fold codec profile/level, bit depth/HDR and audio codec into the device verdict,
+and add further header-level ffprobe checks (integrity, A/V sync, VFR, rotation,
+metadata/GPS leakage, faststart, …). Scoped to the device-testing team's needs —
+see [ROADMAP.md](ROADMAP.md) Phases 5 and 6 for the full list.
 
-### B. Accessibility audit
-Checks accessibility signals and harm risks.
-> **Example:** Light-grey text on white @ `00:08` → "low contrast, hard to read."
-> No captions anywhere → "spoken content has no captions."
->
-> ⚠️ **Flashing/strobe (photosensitive-epilepsy) detection is a known
-> limitation:** Gemini samples ~1 frame/sec, too coarse to measure flash rate
-> reliably. If added, it must use real frame decoding (ffmpeg/OpenCV), not the
-> model — otherwise it will hallucinate.
+> **Flashing / strobe (photosensitive-seizure) detection remains deferred** — it
+> needs real frame decoding (ffmpeg/OpenCV), not the model, or it will
+> hallucinate; the accessibility audit (#14) shows a caveat that it is not checked.
